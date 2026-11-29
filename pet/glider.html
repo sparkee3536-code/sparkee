@@ -1,0 +1,1894 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>探路飛鼠 咻咻試作</title>
+<style>
+body.embed{margin:0;background:transparent;overflow:hidden}
+body.embed .wrap{padding:0;max-width:none;gap:0}
+body.embed .wrap>*:not(.stage){display:none!important}
+body.embed .stage{position:fixed;inset:0;aspect-ratio:auto;border-radius:0;border:0}
+body.embed .status{display:none}
+</style>
+<script>if(new URLSearchParams(location.search).has('embed'))document.documentElement.classList.add('embed-doc'),addEventListener('DOMContentLoaded',()=>document.body.classList.add('embed'));</script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Huninn&family=Noto+Sans+TC:wght@400;500;700&display=swap">
+<style>
+:root{
+  --bg:#F4F6F1; --surface:#FFFFFF; --fg:#1B2A22; --muted:#55645B; --line:#DCE3DA;
+  --grass:#8A5A14; --grass-ink:#FFFFFF; --spark:#F5A524; --spark-soft:#FFF1D6;
+  --sky-top:#DCEFE8; --sky-bot:#EEF5E6;
+  --f-display:"Huninn","Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;
+  --f-body:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#121915; --surface:#1B241F; --fg:#E6EEE8; --muted:#9EB0A4; --line:#2E3A32;
+  --grass:#E0A94A; --grass-ink:#0F1A13; --spark:#F5B94A; --spark-soft:#3A3018;
+  --sky-top:#1D2C27; --sky-bot:#18221C; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#121915; --surface:#1B241F; --fg:#E6EEE8; --muted:#9EB0A4; --line:#2E3A32;
+  --grass:#E0A94A; --grass-ink:#0F1A13; --spark:#F5B94A; --spark-soft:#3A3018;
+  --sky-top:#1D2C27; --sky-bot:#18221C; color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--f-body);font-size:15px;line-height:1.6}
+.wrap{max-width:720px;margin:0 auto;padding-inline:16px;padding-block:20px 40px;display:flex;flex-direction:column;gap:16px}
+h1{font-family:var(--f-display);font-weight:400;font-size:26px;margin:0;text-wrap:balance}
+.sub{margin:4px 0 0;color:var(--muted)}
+.stage{position:relative;width:100%;aspect-ratio:4/3.9;border-radius:24px;overflow:hidden;background:linear-gradient(var(--sky-top),var(--sky-bot));border:1px solid var(--line)}
+.stage canvas{display:block;width:100%;height:100%;touch-action:none}
+.status{position:absolute;left:12px;top:12px;background:var(--surface);color:var(--fg);border-radius:99px;padding:4px 12px;font-size:13px;border:1px solid var(--line)}
+.loading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:14px;pointer-events:none}
+.moves{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+@media (max-width:520px){.moves{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.moves button{min-height:56px;border-radius:16px;border:1px solid var(--line);background:var(--surface);color:var(--fg);font:inherit;font-size:15px;font-weight:700;cursor:pointer;padding:6px;line-height:1.25}
+.moves button small{display:block;font-weight:400;font-size:12px;color:var(--muted)}
+.moves button[aria-pressed="true"]{background:var(--grass);color:var(--grass-ink);border-color:var(--grass)}
+.moves button[aria-pressed="true"] small{color:var(--grass-ink)}
+.moves button.sig{border-color:var(--spark)}
+.moves button:focus-visible{outline:3px solid var(--spark);outline-offset:2px}
+.toggle{display:flex;gap:10px;align-items:center;font-size:14px;color:var(--muted)}
+.toggle input{width:20px;height:20px;accent-color:var(--grass)}
+</style>
+</head><body>
+<div class="wrap">
+  <header>
+    <h1 id="title">探路飛鼠 咻咻</h1>
+    <p class="sub" id="sub"></p>
+  </header>
+  <div class="stage" id="stage">
+    <div class="loading" id="loading">載入中…</div>
+    <span class="status" id="status" hidden>待機</span>
+  </div>
+  <div class="moves" id="moves" role="group" aria-label="動作"></div>
+  <label class="toggle"><input type="checkbox" id="loopT"> 才藝播完自動重播</label>
+</div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+// 3D動畫生成規範 2.1: rotations are quaternions (axis-angle products), never Euler writes
+// 探路飛鼠 咻咻：寶寶、少年、成年共用這一頁（glider.html?stage=baby|teen|adult），各階段的差別只寫在 STAGES 設定表
+import {makeParks} from './parkscenes.js';
+import {makeEat, makeHold, phases, isEat} from './eatkit.js';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+
+const TAU = Math.PI * 2;
+const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const AX = {x:V3(1,0,0), y:V3(0,1,0), z:V3(0,0,1)};
+const __qa = new THREE.Quaternion(), __qb = new THREE.Quaternion(), __qc = new THREE.Quaternion();
+function QYXZ(out, yaw, pitch, roll){ __qa.setFromAxisAngle(AX.y, yaw); __qb.setFromAxisAngle(AX.x, pitch); __qc.setFromAxisAngle(AX.z, roll); return out.copy(__qa).multiply(__qb).multiply(__qc); }
+
+// ---------- 各階段設定表（模型、臉部校準、動作、場景、鏡頭）----------
+// 臉部數字從貼圖顏色實測（2026-11-28：正面投影找黑瞳、眼白、腮紅、嘴巴；模型空間：腳在 0、高 1.65、面向 +z）
+const STAGES = {
+  baby: {
+    title: '探路飛鼠 咻咻（寶寶）', sub: '寶寶頁試作：待機、摸摸、開心跳、睡覺、餵食，和才藝「護目鏡戴戴」。拖曳可以轉視角。',
+    model: 'gliderbaby_model.json', mb: 5, scene: 'baby-glider', zOff: 0.34,
+    face: { eye:[0.203,1.090], eyeR:[0.088,0.093], eyeZ:0.45, eyeOut:1.12, eyeFill:[0.80,0.66,0.46], noPink:true, mouth:[0,0.909], mouthR:[0.1,0.025], mouthZ:9 },
+    hold: { size: 0.3, chestY: 0.62, mouthY: 0.909 },
+    gog: { C:[0, 1.12, 0.33], R:0.088, TUBE:0.026, DEPTH:0.034, anchor:[0.355, 1.235, 0.47],
+           up:{ x:0.17, th:0.869, rho:0.368, tilt:0.88, yaw:0.28 }, down:{ x:0.205, th:-0.07, rho:0.392, tilt:0.06, yaw:0.3 } },
+    pet: true,
+    moves: [['idle','待機'], ['pet','摸摸'], ['binky','開心跳'], ['goggles','護目鏡戴戴', 10, 'sig'], ['sleep','睡覺'], ['eat','開心吃', 6, 'feed'], ['snack','最愛點心', 7, 'feed'], ['refuse','搖頭不吃', 5, 'feed']],
+    LEN: { idle:8, pet:6, binky:2.8, goggles:10, sleep:8, eat:6, snack:7, refuse:5 },
+    talents: ['goggles'],
+    CAM: { idle:{t:[0,0.85,0], d:4.9, az:0.08}, pet:{t:[0,1.0,0], d:4.4, az:0.12, up:1.1}, binky:{t:[0,0.95,0], d:5.6, az:0.08}, goggles:{t:[0,1.05,0], d:4.4, az:0.1},
+           sleep:{t:[0,0.75,0], d:5.0, az:0.12}, eat:{t:[0,0.85,0.2], d:4.8, az:0}, snack:{t:[0,0.85,0.2], d:4.8, az:0}, refuse:{t:[0,0.85,0.2], d:4.8, az:0} },
+  },
+  teen: {
+    title: '探路飛鼠 咻咻（少年）', sub: '少年頁試作：三個才藝「樹到樹滑翔」「樹梢偵查」「尾巴風向標」，和待機、睡覺、餵食。拖曳可以轉視角。',
+    model: 'gliderteen_model.json', mb: 8, scene: 'teen-glider', zOff: 0.44,
+    face: { eye:[0.167,1.284], eyeR:[0.073,0.075], eyeZ:0.5, eyeOut:1.12, eyeFill:[0.80,0.66,0.46], noPink:true, mouth:[0,1.17], mouthR:[0.08,0.02], mouthZ:9 },
+    hold: { size: 0.3, chestY: 0.92, mouthY: 1.17 },   /* 使用者 20:23：吃東西手不動、頭動（食物飄到嘴前）*/
+    gog: { C:[0, 1.28, 0.39], R:0.072, TUBE:0.021, DEPTH:0.028, anchor:[0.31, 1.41, 0.51],
+           up:{ x:0.15, th:0.943, rho:0.305, tilt:0.9, yaw:0.28 }, down:{ x:0.168, th:0.0, rho:0.318, tilt:0.06, yaw:0.3 } },
+    moves: [['idle','待機'], ['glide','樹到樹滑翔', 12, 'sig'], ['scout','樹梢偵查', 12, 'sig'], ['wind','尾巴風向標', 12, 'sig'], ['sleep','睡覺'], ['eat','開心吃', 6, 'feed'], ['snack','最愛點心', 7, 'feed'], ['refuse','搖頭不吃', 5, 'feed']],
+    LEN: { idle:8, glide:12, scout:12, wind:12, sleep:8, eat:6, snack:7, refuse:5 },
+    talents: ['glide', 'scout', 'wind'],
+    CAM: { idle:{t:[0,1.0,0], d:6.2, az:0.08}, glide:{t:[0,1.5,0], d:12.5, az:0.05, follow:0.45}, scout:{t:[0.45,1.15,-0.5], d:7.0, az:0.1}, wind:{t:[0.3,1.1,0], d:9.0, az:0.08, follow:0.35},
+           sleep:{t:[0,0.85,0], d:5.6, az:0.12}, eat:{t:[0,1.0,0.2], d:5.4, az:0}, snack:{t:[0,1.0,0.2], d:5.4, az:0}, refuse:{t:[0,1.0,0.2], d:5.4, az:0} },
+  },
+  adult: {
+    title: '探路飛鼠 咻咻（成年）', sub: '成年頁試作：三個才藝「畫公園地圖」「夜空大滑翔」「插旗開拓」，和待機、睡覺、餵食。拖曳可以轉視角。',
+    model: 'glideradult_model.json', mb: 10, scene: 'adult-glider', zOff: 0.30, armRest: 0.42,
+    face: { eye:[0.119,1.379], eyeR:[0.054,0.057], eyeZ:0.42, eyeOut:1.12, eyeFill:[0.80,0.66,0.46], noPink:true, mouth:[0,1.28], mouthR:[0.06,0.015], mouthZ:9 },
+    hold: { size: 0.3, chestY: 1.0, mouthY: 1.28 },   /* 吃東西手不動、頭動（和少年一樣，食物飄到嘴前）*/
+    gog: { C:[0, 1.39, 0.30], R:0.062, TUBE:0.018, DEPTH:0.024, anchor:[0.175, 1.468, 0.425],   /* 2026-11-28 實測：眼睛表面 z 0.49、額頭 (0.11,1.55) 表面 z 0.437、皮帶前端 (0.17,1.47,0.425) */
+           up:{ x:0.11, th:0.86, rho:0.232, tilt:0.88, yaw:0.26 }, down:{ x:0.124, th:-0.05, rho:0.228, tilt:0.06, yaw:0.28 } },
+    moves: [['idle','待機'], ['draw','畫公園地圖', 12, 'sig'], ['night','夜空大滑翔', 12, 'sig'], ['flag','插旗開拓', 12, 'sig'], ['sleep','睡覺'], ['eat','開心吃', 6, 'feed'], ['snack','最愛點心', 7, 'feed'], ['refuse','搖頭不吃', 5, 'feed']],
+    LEN: { idle:8, draw:12, night:12, flag:12, sleep:8, eat:6, snack:7, refuse:5 },
+    talents: ['draw', 'night', 'flag'],
+    CAM: { idle:{t:[0,1.05,0], d:6.2, az:0.08}, draw:{t:[0.4,1.1,0], d:6.0, az:-0.2}, night:{t:[0,1.6,-1], d:13, az:0.05}, flag:{t:[0,1.0,0], d:7.5, az:0.08},
+           sleep:{t:[0,0.85,0], d:5.6, az:0.12}, eat:{t:[0,1.1,0.2], d:5.4, az:0}, snack:{t:[0,1.1,0.2], d:5.4, az:0}, refuse:{t:[0,1.1,0.2], d:5.4, az:0} },
+  },
+};
+const QS = new URLSearchParams(location.search);
+const STAGE = STAGES[QS.get('stage')] ? QS.get('stage') : 'baby', S = STAGES[STAGE];
+const STORY = QS.has('story');   // 繪本拍攝模式：開 window.__story（場景、角色、道具都拿得到）
+const CFG = Object.assign({ scale: 1 }, S.face);
+const LEN = S.LEN, names = Object.fromEntries(S.moves.map(m => [m[0], m[1]]));
+document.title = S.title + '試作'; document.getElementById('title').textContent = S.title; document.getElementById('sub').textContent = S.sub;
+document.getElementById('loading').textContent = S.title + '載入中（約 ' + S.mb + ' MB）…';
+{ const box = document.getElementById('moves');
+  for (const [k, label, sec, kind] of S.moves){ const b = document.createElement('button'); b.dataset.move = k; b.setAttribute('aria-pressed', String(k === 'idle'));
+    if (kind) b.className = kind; b.textContent = label; if (sec){ const sm = document.createElement('small'); sm.textContent = sec + ' 秒'; b.append(sm); } box.append(b); } }
+
+const stage = document.getElementById('stage');
+const statusEl = document.getElementById('status');
+const loadingEl = document.getElementById('loading');
+const loopEl = document.getElementById('loopT');
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const renderer = new THREE.WebGLRenderer({antialias:true, alpha:true, preserveDrawingBuffer:true});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+stage.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.add(new THREE.HemisphereLight(0xffffff, 0x9fb59a, 2.0));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(2, 4, 3); scene.add(sun);
+const PARKS = makeParks(THREE, scene, S.scene); PARKS.show('idle');
+const camera = new THREE.PerspectiveCamera(32, 1, 0.05, 60);
+camera.position.set(0.5, 1.3, 5.4);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.85, 0); controls.enablePan = false; controls.enableDamping = true;
+controls.minDistance = 2.4; controls.maxDistance = 11; controls.maxPolarAngle = Math.PI * 0.52;
+let userCam = false; controls.addEventListener('start', () => { userCam = true; });
+
+function AXQ(o, a, ang){ o.quaternion.setFromAxisAngle(AX[a], ang); }
+const ground = new THREE.Mesh(new THREE.CircleGeometry(3.8, 64), new THREE.MeshLambertMaterial({color:0xcfe5c4}));
+AXQ(ground, 'x', -Math.PI/2); ground.material.depthWrite = false; ground.renderOrder = -2; scene.add(ground);
+const shCanvas = document.createElement('canvas'); shCanvas.width = shCanvas.height = 128;
+const sctx = shCanvas.getContext('2d'); const gr = sctx.createRadialGradient(64,64,4,64,64,62);
+gr.addColorStop(0,'rgba(30,50,35,0.45)'); gr.addColorStop(1,'rgba(30,50,35,0)'); sctx.fillStyle = gr; sctx.fillRect(0,0,128,128);
+const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1.4,1.4), new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(shCanvas), transparent:true, depthWrite:false}));
+AXQ(shadow, 'x', -Math.PI/2); shadow.position.y = 0.003; shadow.renderOrder = -1; scene.add(shadow);
+
+const rig = new THREE.Group(); scene.add(rig);
+const calmU = {value:0}, flatEU = {value:0}, flatMU = {value:0}, lidU = {value:0}, happyU = {value:0}, sadU = {value:0};
+
+// ---------- floating symbols ----------
+function makeTex(draw){ const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'); draw(g); const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace; return tx; }
+const heartTex = makeTex(g => { g.translate(64, 66); g.beginPath(); g.moveTo(0, 40); g.bezierCurveTo(-64, -4, -36, -56, 0, -24); g.bezierCurveTo(36, -56, 64, -4, 0, 40); g.closePath(); g.lineWidth = 12; g.strokeStyle = '#ffffff'; g.stroke(); g.fillStyle = '#ff6f8e'; g.fill(); });
+const zTex = makeTex(g => { g.font = '900 104px "Huninn","Noto Sans TC",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineWidth = 12; g.strokeStyle = '#ffffff'; g.lineJoin = 'round'; g.strokeText('Z', 64, 68); g.fillStyle = '#5a6fa8'; g.fillText('Z', 64, 68); });
+const starTex = makeTex(g => { g.translate(64, 64); g.beginPath(); for (let i = 0; i < 10; i++){ const r = i % 2 ? 22 : 54, a = -Math.PI/2 + i*Math.PI/5; g.lineTo(Math.cos(a)*r, Math.sin(a)*r); } g.closePath(); g.lineWidth = 10; g.strokeStyle = '#ffffff'; g.stroke(); g.fillStyle = '#f5c24a'; g.fill(); });
+const dustTex = makeTex(g => { g.beginPath(); g.arc(64, 64, 50, 0, TAU); g.fillStyle = '#e6dcc8'; g.fill(); });
+const dropTex = makeTex(g => { g.translate(64, 64); g.beginPath(); g.moveTo(0, -52); g.bezierCurveTo(22, -18, 40, 6, 40, 22); g.arc(0, 22, 40, 0, Math.PI); g.bezierCurveTo(-40, 6, -22, -18, 0, -52); g.closePath(); g.lineWidth = 10; g.strokeStyle = '#ffffff'; g.stroke(); g.fillStyle = '#6fbfee'; g.fill(); });
+const noteTex = color => makeTex(g => { const shape = () => { g.beginPath(); g.ellipse(46, 94, 20, 14, -0.4, 0, TAU); g.moveTo(62, 92); g.lineTo(62, 20); g.quadraticCurveTo(92, 34, 96, 62); };
+  g.lineJoin = 'round'; g.lineCap = 'round'; shape(); g.lineWidth = 20; g.strokeStyle = '#ffffff'; g.stroke(); g.fillStyle = '#ffffff'; g.fill(); shape(); g.lineWidth = 9; g.strokeStyle = color; g.stroke(); g.beginPath(); g.ellipse(46, 94, 20, 14, -0.4, 0, TAU); g.fillStyle = color; g.fill(); });
+const noteTexes = [noteTex('#f5a524'), noteTex('#2b7a4b')];
+const words = {};
+function wordTex(txt, col = '#e8584a'){
+  if (words[txt]) return words[txt];
+  const c = document.createElement('canvas'); c.width = 384; c.height = 160; const g = c.getContext('2d');
+  g.font = '900 96px "Huninn","Noto Sans TC",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  let s = 96; while (g.measureText(txt).width > 340 && s > 40){ s -= 6; g.font = `900 ${s}px "Huninn","Noto Sans TC",sans-serif`; }
+  g.lineJoin = 'round'; g.lineWidth = 18; g.strokeStyle = '#ffffff'; g.strokeText(txt, 192, 84); g.fillStyle = col; g.fillText(txt, 192, 84);
+  const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace; return (words[txt] = tx);
+}
+const fx = [];
+function spawn(map, pos, vel, life, size, grow = 0, extra = null){
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({map, transparent:true, depthWrite:false})); sp.position.copy(pos); sp.renderOrder = 5; scene.add(sp);
+  const f = Object.assign({sp, vel, life, size, grow, age:0}, extra || {}); fx.push(f); return f;
+}
+function updateFx(dt){
+  for (let i = fx.length - 1; i >= 0; i--){
+    const f = fx[i]; f.age += dt;
+    if (f.age > f.life){ scene.remove(f.sp); f.sp.material.dispose(); fx.splice(i, 1); continue; }
+    const u = f.age / f.life; if (f.gravity) f.vel.y += f.gravity * dt;
+    if (f.follow) f.sp.position.copy(f.follow(f.age)); else f.sp.position.addScaledVector(f.vel, dt);
+    const s = f.size * (Math.min(1, f.age/0.2)*0.4 + 0.6) * (1 + f.grow*u); f.sp.scale.set(s, s, s);
+    f.sp.material.opacity = Math.min(1, f.age/0.15) * (u > 0.6 ? 1 - (u-0.6)/0.4 : 1);
+  }
+}
+function clearFx(){ fx.forEach(f => { scene.remove(f.sp); f.sp.material.dispose(); }); fx.length = 0; }
+let wordSprite = null;
+function showWord(tex, pos, scale = 0.8){
+  if (wordSprite){ scene.remove(wordSprite); wordSprite.material.dispose(); }
+  wordSprite = new THREE.Sprite(new THREE.SpriteMaterial({map: tex, transparent: true, depthWrite: false, depthTest: false}));
+  wordSprite.renderOrder = 9; wordSprite.position.copy(pos); wordSprite.userData.age = 0; wordSprite.userData.sc = scale; scene.add(wordSprite);
+}
+function updateWord(dt){
+  if (!wordSprite) return;
+  const a = (wordSprite.userData.age += dt), pop = a < 0.18 ? 0.6 + 2.6 * a : 1.07 - 0.07 * Math.min(1, (a - 0.18) / 0.15), k = wordSprite.userData.sc;
+  wordSprite.scale.set(k * pop, k * 0.5 * pop, 1); wordSprite.material.opacity = a > 1.2 ? Math.max(0, 1 - (a - 1.2) / 0.3) : 1;
+  if (a > 1.5){ scene.remove(wordSprite); wordSprite.material.dispose(); wordSprite = null; }
+}
+function resize(){ const w = stage.clientWidth, h = stage.clientHeight; renderer.setSize(w, h, false); camera.aspect = w/h; camera.updateProjectionMatrix(); }
+new ResizeObserver(resize).observe(stage); resize();
+
+// ---------- face prep: when an expression is drawn, the painted eye/mouth disappears into clean skin ----------
+// For each vertex on an eye or the mouth we store the skin colour of the surrounding ring, plus an offset and
+// a normal that sink the eye/mouth bump back onto the surrounding surface, so nothing looks like a closed lid.
+function prepFace(mesh, F){
+  const g = mesh.geometry, P = g.attributes.position, UV = g.attributes.uv, N = g.attributes.normal, n = P.count;
+  const img = mesh.material.map && mesh.material.map.image;
+  const W = img.width, H = img.height, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const cx = cv.getContext('2d', {willReadFrequently: true}); cx.drawImage(img, 0, 0); const px = cx.getImageData(0, 0, W, H).data;
+  const lin = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+  const colOf = i => { const u = UV.getX(i), v = UV.getY(i);
+    const x = Math.min(W - 1, Math.max(0, Math.floor(((u % 1) + 1) % 1 * W))), y = Math.min(H - 1, Math.max(0, Math.floor(((v % 1) + 1) % 1 * H)));
+    const k = (y * W + x) * 4; return [lin(px[k]), lin(px[k + 1]), lin(px[k + 2])]; };
+  const OUT = F.eyeOut || 1.35, re = new Float32Array(n), rm = new Float32Array(n), cols = new Array(n);
+  for (let i = 0; i < n; i++){
+    const x = P.getX(i), y = P.getY(i), z = P.getZ(i), s = x < 0 ? -1 : 1;
+    re[i] = z > F.eyeZ ? Math.hypot((x - F.eye[0] * s) / F.eyeR[0], (y - F.eye[1]) / F.eyeR[1]) : 99;
+    rm[i] = z > F.mouthZ ? Math.hypot((x - F.mouth[0]) / F.mouthR[0], (y - F.mouth[1]) / F.mouthR[1]) : 99;
+    if (re[i] < OUT + 0.9 || rm[i] < 2.1) cols[i] = colOf(i);
+  }
+  const lum = c => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  const ringE = [], ringM = [];
+  for (let i = 0; i < n; i++){
+    if (re[i] > OUT - 0.1 && re[i] < OUT + 0.6 && lum(cols[i]) > 0.15) ringE.push(i);
+    else if (rm[i] > 1.25 && rm[i] < 2.0 && re[i] > 1.35 && lum(cols[i]) > 0.15) ringM.push(i);
+  }
+  // centre of the head from the skin ring around the eyes (least-squares sphere)
+  const M = Array.from({length: 4}, () => [0, 0, 0, 0, 0]);
+  for (const i of ringE){ const x = P.getX(i), y = P.getY(i), z = P.getZ(i), r = [2*x, 2*y, 2*z, 1], b = x*x + y*y + z*z;
+    for (let a = 0; a < 4; a++){ for (let c = 0; c < 4; c++) M[a][c] += r[a] * r[c]; M[a][4] += r[a] * b; } }
+  for (let a = 0; a < 4; a++){ let p = a; for (let r = a + 1; r < 4; r++) if (Math.abs(M[r][a]) > Math.abs(M[p][a])) p = r; [M[a], M[p]] = [M[p], M[a]];
+    for (let r = 0; r < 4; r++){ if (r === a) continue; const f = M[r][a] / M[a][a]; for (let c = a; c < 5; c++) M[r][c] -= f * M[a][c]; } }
+  const C = [M[0][4] / M[0][0], M[1][4] / M[1][1], M[2][4] / M[2][2]];
+  // eyes are filled with the dominant skin colour around each eye (keeps a clean, even patch)
+  const domE = F.eyeFill ? [F.eyeFill, F.eyeFill] : [-1, 1].map(sd => { const sel = ringE.filter(j => (P.getX(j) < 0 ? -1 : 1) === sd && P.getY(j) > F.eye[1] && re[j] < OUT + 0.3);   // upper half: forehead fur, away from snout and blush
+    return [0, 1, 2].map(k => { const v = sel.map(j => cols[j][k]).sort((a, b) => a - b); return v.length ? v[v.length >> 1] : 0.8; }); });
+  const aSkin = new Float32Array(n * 4), aFlat = new Float32Array(n * 4), aFlatN = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++){
+    aFlatN[i*3] = N.getX(i); aFlatN[i*3+1] = N.getY(i); aFlatN[i*3+2] = N.getZ(i);
+    const own = cols[i]; if (own){ aSkin[i*4] = own[0]; aSkin[i*4+1] = own[1]; aSkin[i*4+2] = own[2]; }
+    const pinkV = !F.noPink && cols[i] && cols[i][0] - cols[i][2] > 0.15 && cols[i][1] > 0.3;   // snout & blush stay as they are
+    const isE = re[i] < OUT && !pinkV, isM = !isE && rm[i] < 1.4;
+    if (!isE && !isM) continue;
+    const ring = isE ? ringE : ringM, r = isE ? re[i] : rm[i];
+    const x = P.getX(i), y = P.getY(i), z = P.getZ(i);
+    const near = [];
+    for (const j of ring){ const d = Math.hypot(P.getX(j) - x, P.getY(j) - y, P.getZ(j) - z); if (near.length < 18 || d < near[near.length - 1][0]){ near.push([d, j]); near.sort((a, b) => a[0] - b[0]); if (near.length > 18) near.pop(); } }
+    if (!near.length) continue;
+    // colour: take ring samples lying in the same direction from the eye/mouth centre, so the skin pattern continues across
+    const sx = x < 0 ? -1 : 1, cxE = isE ? F.eye[0] * sx : F.mouth[0], cyE = isE ? F.eye[1] : F.mouth[1], rx = isE ? F.eyeR[0] : F.mouthR[0], ry = isE ? F.eyeR[1] : F.mouthR[1];
+    const ang = Math.atan2((y - cyE) / ry, (x - cxE) / rx), dirSet = [];
+    for (const j of ring){ const jx = P.getX(j), jy = P.getY(j); if (isE && (jx < 0) !== (x < 0)) continue;
+      let da = Math.abs(Math.atan2((jy - cyE) / ry, (jx - cxE) / rx) - ang); if (da > Math.PI) da = 2 * Math.PI - da;
+      if (da < 0.4) dirSet.push([Math.hypot(jx - x, jy - y, P.getZ(j) - z), j]); }
+    dirSet.sort((a, b) => a[0] - b[0]);
+    const pick = r < 0.6 || dirSet.length < 4 ? near : dirSet.slice(0, 8);   // the very middle blends from all around
+    const med = isE ? domE[x < 0 ? 0 : 1] : [0, 1, 2].map(k => { const v = pick.map(q => cols[q[1]][k]).sort((a, b) => a - b); return v[v.length >> 1]; });
+    let wsum = 0, rad = 0, nx = 0, ny = 0, nz = 0;
+    for (const [d, j] of near.slice(0, 10)){ const w = 1 / (d + 0.01); wsum += w;
+      rad += w * Math.hypot(P.getX(j) - C[0], P.getY(j) - C[1], P.getZ(j) - C[2]); nx += w * N.getX(j); ny += w * N.getY(j); nz += w * N.getZ(j); }
+    rad /= wsum; const nl = Math.hypot(nx, ny, nz) || 1;
+    const dx = x - C[0], dy = y - C[1], dz = z - C[2], dl = Math.hypot(dx, dy, dz) || 1;
+    const fade = isE ? 1 - Math.min(1, Math.max(0, (r - (OUT - 0.3)) / 0.3)) : 1 - Math.min(1, Math.max(0, (r - 1.05) / 0.3));
+    aSkin[i*4] = med[0]; aSkin[i*4+1] = med[1]; aSkin[i*4+2] = med[2]; aSkin[i*4+3] = fade;
+    aFlat[i*4] = C[0] + dx / dl * rad - x; aFlat[i*4+1] = C[1] + dy / dl * rad - y; aFlat[i*4+2] = C[2] + dz / dl * rad - z; aFlat[i*4+3] = isE ? 1 : 2;
+    aFlatN[i*3] = nx / nl; aFlatN[i*3+1] = ny / nl; aFlatN[i*3+2] = nz / nl;
+  }
+  g.setAttribute('aSkin', new THREE.BufferAttribute(aSkin, 4));
+  g.setAttribute('aFlat', new THREE.BufferAttribute(aFlat, 4));
+  g.setAttribute('aFlatN', new THREE.BufferAttribute(aFlatN, 3));
+}
+const FLAT_VS_HEAD = 'attribute vec4 aSkin;\nattribute vec4 aFlat;\nattribute vec3 aFlatN;\nuniform float uFlatE;\nuniform float uFlatM;\nvarying vec4 vSkin;\nvarying float vFlatW;\n';
+const FLAT_VS_NORMAL = `#include <beginnormal_vertex>
+  float flatW = (aFlat.w > 0.5 && aFlat.w < 1.5 ? uFlatE : (aFlat.w > 1.5 ? uFlatM : 0.0)) * aSkin.a;
+  objectNormal = normalize(mix(objectNormal, aFlatN, flatW));
+  vSkin = aSkin; vFlatW = flatW;`;
+
+
+// ---------- shader: blink / closed eyes, happy eyes, sad eyes ----------
+const f = x => Number(x).toFixed(4);
+const v2 = a => `vec2(${f(a[0])}, ${f(a[1])})`;
+const v3 = a => `vec3(${f(a[0])}, ${f(a[1])}, ${f(a[2])})`;
+function patch(m){ for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap']){ const tx = m[k]; if (tx){ tx.generateMipmaps = false; tx.minFilter = THREE.LinearFilter; tx.needsUpdate = true; } }   // 模型建立規則 4.6
+  const c = CFG;
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, {uFlatE:flatEU, uFlatM:flatMU, uLid:lidU, uCalm:calmU, uHappy:happyU, uSad:sadU});
+    sh.fragmentShader = 'uniform float uLid;\nuniform float uCalm;\nuniform float uHappy;\nuniform float uSad;\nvarying vec3 vObj;\nvarying vec4 vSkin;\nvarying float vFlatW;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      if (!gl_FrontFacing && vFlatW > 0.05) discard;
+      float coverM = 0.0;
+      float eyeK = max(max(uLid, uHappy), uSad);
+      if (eyeK > 0.01 && vObj.z > ${f(c.eyeZ)}) {
+        float side = vObj.x < 0.0 ? -1.0 : 1.0;
+        vec2 e = (vObj.xy - vec2(${f(c.eye[0])} * side, ${f(c.eye[1])})) / ${v2(c.eyeR)};
+        float r = length(e);
+        if (r < ${f((c.eyeOut || 1.35) + 0.15)} && (uHappy > 0.5 || uSad > 0.5 || e.y > ${f(c.eyeOut || 1.35)} * (1.0 - 2.0 * uLid))) {
+          coverM = smoothstep(${f((c.eyeOut || 1.35) + 0.15)}, ${f((c.eyeOut || 1.35) - 0.1)}, r)${c.noPink ? '' : ' * (1.0 - step(0.15, diffuseColor.r - diffuseColor.b) * step(0.3, diffuseColor.g))'};
+          diffuseColor.rgb = mix(diffuseColor.rgb, vSkin.rgb, coverM);
+          if (uHappy > 0.9) {
+            vec2 tip = vec2(0.0, 0.62), a1 = vec2(-0.92, -0.38), a2 = vec2(0.92, -0.38);
+            vec2 pa = e - a1, ba = tip - a1; float d1 = length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0));
+            vec2 pb = e - a2, bb = tip - a2; float d2 = length(pb - bb * clamp(dot(pb, bb) / dot(bb, bb), 0.0, 1.0));
+            if (min(d1, d2) < 0.2) diffuseColor.rgb = vec3(0.09, 0.08, 0.08);
+          } else if (uSad > 0.9) {
+            // 難過：「> <」眼（2026-10-18 搖頭不吃）
+            vec2 q = vec2(-e.x * side, e.y), tip = vec2(0.42, 0.0), a1 = vec2(-0.5, 0.42), a2 = vec2(-0.5, -0.42);
+            vec2 pa = q - a1, ba = tip - a1; float d1 = length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0));
+            vec2 pb = q - a2, bb = tip - a2; float d2 = length(pb - bb * clamp(dot(pb, bb) / dot(bb, bb), 0.0, 1.0));
+            if (min(d1, d2) < 0.12) diffuseColor.rgb = vec3(0.09, 0.08, 0.08);
+          } else if (uLid > 0.9 && abs(e.x) < 1.2) {
+            float yc = -0.12 - 0.56 * (1.0 - (e.x * e.x) / 1.44);
+            if (abs(e.y - yc) < 0.17) diffuseColor.rgb = vec3(0.09, 0.08, 0.08);
+          }
+        }
+      }
+      float mouthK = max(uCalm, uSad);
+      if (mouthK > 0.01 && vObj.z > ${f(c.mouthZ)}) {
+        vec2 mo = (vObj.xy - ${v2(c.mouth)}) / ${v2(c.mouthR)};
+        float r = length(mo);
+        if (r < 1.2) {
+          float mm = smoothstep(1.2, 0.95, r) * mouthK;
+          diffuseColor.rgb = mix(diffuseColor.rgb, vSkin.rgb, mm);
+          coverM = max(coverM, mm);
+          vec2 q = (vObj.xy - vec2(0.0, ${f(c.mouth[1] + 0.01)})) / vec2(0.045, 0.02);
+          if (mouthK > 0.9 && abs(q.x) < 1.0) {
+            float yc = (uSad > 0.5 ? 0.6 : -0.6) * (1.0 - q.x * q.x);   // 難過時嘴角往下
+            if (abs(q.y - yc) < 0.38) diffuseColor.rgb = vec3(0.36, 0.2, 0.22);
+          }
+        }
+      }`).replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+          roughnessFactor = mix(roughnessFactor, 0.85, max(coverM, vFlatW));`).replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+          metalnessFactor = mix(metalnessFactor, 0.0, max(coverM, vFlatW));`).replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+      normal = normalize(mix(normal, nonPerturbedNormal, max(coverM, vFlatW)));`);
+    sh.vertexShader = FLAT_VS_HEAD + 'varying vec3 vObj;\n' + sh.vertexShader.replace('#include <beginnormal_vertex>', FLAT_VS_NORMAL).replace('#include <begin_vertex>', `#include <begin_vertex>
+      transformed += aFlat.xyz * flatW;
+      vObj = position;`);
+  };
+  m.customProgramCacheKey = () => 'glider-' + STAGE;
+  m.needsUpdate = true;
+}
+
+
+
+// ---------- skeleton helpers ----------
+let model = null; const bones = {}, rest = {}, restP = {};
+const _pq = new THREE.Quaternion(), _rq = new THREE.Quaternion(), _w = new THREE.Quaternion(), _l = new THREE.Quaternion();
+function resetPose(){ for (const n in bones){ bones[n].quaternion.copy(rest[n]); bones[n].position.copy(restP[n]); } }
+// rotate a bone about an axis in the character's own space (x = his left, y = up, z = forward)
+function rot(name, axis, ang){
+  const b = bones[name]; if (!b || !ang) return;
+  b.parent.updateWorldMatrix(true, false);
+  b.parent.getWorldQuaternion(_pq); model.getWorldQuaternion(_rq);
+  _pq.premultiply(_rq.invert());
+  _w.setFromAxisAngle(AX[axis], ang);
+  _l.copy(_pq).invert().multiply(_w).multiply(_pq);
+  b.quaternion.premultiply(_l);
+}
+function rotWorld(b, axis, ang){
+  b.parent.updateWorldMatrix(true, false); b.parent.getWorldQuaternion(_pq);
+  _w.setFromAxisAngle(axis, ang); _l.copy(_pq).invert().multiply(_w).multiply(_pq); b.quaternion.premultiply(_l);
+}
+const _v = V3();
+function wpos(n, out = V3()){ return bones[n].getWorldPosition(out); }
+let skinned = null;
+const charPt = (x, y, z) => rig.localToWorld(V3(x, y, z));
+
+
+// ---------- tail: 6 bones along the S curve (Tail01 at the hips → Tail06 behind the head) ----------
+const TL = ['Tail01','Tail02','Tail03','Tail04','Tail05','Tail06'];
+const TW = [0.32, 0.26, 0.2, 0.14, 0.1, 0.08];   // 下段擺多、上段擺少（尾巴上段靠近後腦）
+function tailSway(amp, t, spd = 1.7, curl = 0){ TL.forEach((n, i) => { rot(n, 'y', amp * TW[i] * Math.sin(t * spd - 0.6 * i)); if (curl) rot(n, 'x', curl * TW[i]); }); }
+function clampTo(n, lim){ const b = bones[n]; if (!b) return; const a = b.quaternion.angleTo(rest[n]); if (a > lim){ _l.copy(rest[n]).slerp(b.quaternion, lim / a); b.quaternion.copy(_l); } }
+async function fetchModel(file){
+  const res = await fetch(file); if (!res.ok) throw new Error('fetch ' + res.status);
+  const j = await res.json(); const raw = atob(j._bin); delete j._bin;
+  const bin = new Uint8Array(raw.length); for (let i = 0; i < raw.length; i++) bin[i] = raw.charCodeAt(i);
+  delete j.buffers[0].uri; j.buffers[0].byteLength = bin.length;
+  const jb = new TextEncoder().encode(JSON.stringify(j)); const jLen = Math.ceil(jb.length/4)*4, bLen = Math.ceil(bin.length/4)*4;
+  const buf = new ArrayBuffer(28 + jLen + bLen), dv = new DataView(buf), u8 = new Uint8Array(buf);
+  dv.setUint32(0, 0x46546C67, true); dv.setUint32(4, 2, true); dv.setUint32(8, buf.byteLength, true);
+  dv.setUint32(12, jLen, true); dv.setUint32(16, 0x4E4F534A, true); u8.fill(0x20, 20, 20 + jLen); u8.set(jb, 20);
+  const o = 20 + jLen; dv.setUint32(o, bLen, true); dv.setUint32(o + 4, 0x004E4942, true); u8.set(bin, o + 8);
+  return new Promise((ok, fail) => new GLTFLoader().parse(buf, './', ok, fail));
+}
+
+
+// ---------- prop helpers ----------
+const mat = (c, o = {}) => new THREE.MeshStandardMaterial(Object.assign({color: c, roughness: 0.75}, o));
+const SPH = new THREE.SphereGeometry(1, 20, 14), CYL = new THREE.CylinderGeometry(1, 1, 1, 16), CONE = new THREE.ConeGeometry(1, 1, 8), ICO = new THREE.IcosahedronGeometry(1, 1);
+function mesh(p, geo, m, pos, s){ const o = new THREE.Mesh(geo, m); o.position.set(...pos); if (Array.isArray(s)) o.scale.set(...s); else o.scale.setScalar(s); p.add(o); return o; }
+const ease = x => x < 0.5 ? 2*x*x : 1 - Math.pow(-2*x + 2, 2)/2;
+const clamp01 = x => Math.max(0, Math.min(1, x));
+const span = (t, a, b) => clamp01((t - a) / (b - a));
+const bell = x => Math.sin(Math.PI * clamp01(x));
+const lerp = (a, b, t) => a + (b - a) * t;
+
+
+
+// ---------- 護目鏡（程式做的，一直戴著；2026-11-28 第 2 版）----------
+// 模型本身的護目鏡和頭是同一塊網格，不能單獨移動 → 轉檔時已把它抹平成頭的形狀、貼圖補成毛（goggle_bake.py），
+// 頁面一直戴著這副程式做的護目鏡；兩邊皮帶接到模型原本在太陽穴的皮帶（ANCHOR）。
+// 寶寶的手很短（肩膀到額頭約 0.73、手臂全長約 0.37），摸不到額頭；所以「護目鏡戴戴」用力點頭，讓護目鏡翻下來戴到眼睛上。
+const GOG = (() => {
+  const G = S.gog, C = V3(...G.C);   // 頭的中心（模型空間）；數字在各階段設定表
+  const ends = { up: G.up, down: G.down };   // 額頭（g=0）、眼睛前面（g=1）：鏡片中心 x、繞頭中心的角度與半徑、上仰角、往外轉角
+  const ANCHOR = V3(...G.anchor);   // 模型上皮帶的前端（太陽穴）
+  const root = new THREE.Group(); root.matrixAutoUpdate = false;
+  const frameM = new THREE.MeshStandardMaterial({color: 0x8a7650, roughness: 0.55, metalness: 0.25});
+  const lensM = new THREE.MeshStandardMaterial({color: 0xa8dcef, roughness: 0.08, metalness: 0.05, transparent: true, opacity: 0.95, depthWrite: false});   /* 額頭上不透明（和模型一樣淺藍），戴到眼睛前面變半透明，看得到眼睛 */
+  const strapM = new THREE.MeshStandardMaterial({color: 0x764c37, roughness: 0.85});
+  const R = G.R, TUBE = G.TUBE, DEPTH = G.DEPTH;
+  const cups = [1, -1].map(sd => {
+    const g = new THREE.Group(); root.add(g);
+    g.add(new THREE.Mesh(new THREE.TorusGeometry(R, TUBE, 10, 36), frameM));
+    const wall = new THREE.Mesh(new THREE.CylinderGeometry(R, R * 0.94, DEPTH, 32, 1, true), frameM); wall.material = frameM.clone(); wall.material.side = THREE.DoubleSide;
+    AXQ(wall, 'x', Math.PI / 2); wall.position.z = -DEPTH / 2; g.add(wall);
+    const lens = new THREE.Mesh(new THREE.CircleGeometry(R, 32), lensM); lens.position.z = 0.002; lens.renderOrder = 4; g.add(lens);
+    const glint = new THREE.Mesh(new THREE.CircleGeometry(R * 0.22, 16), new THREE.MeshBasicMaterial({color: 0xffffff, transparent: true, opacity: 0.75, depthWrite: false}));
+    glint.position.set(-R * 0.35 * sd, R * 0.4, 0.004); glint.scale.set(1, 0.6, 1); glint.renderOrder = 5; g.add(glint);
+    const refl = new THREE.Group(); refl.position.set(R * 0.3, -R * 0.35, 0.005); refl.visible = false; g.add(refl);   /* 鏡片映出遠方公園的小光點 */
+    [[0, 0, 0xffe27a, 0.16], [R * 0.17, R * 0.05, 0xff8a6a, 0.1], [-R * 0.15, R * 0.06, 0x8fe07a, 0.1]].forEach(([x, y, c, r]) => { const d = new THREE.Mesh(new THREE.CircleGeometry(R * r, 12), new THREE.MeshBasicMaterial({color: c, transparent: true, opacity: 0, depthWrite: false})); d.position.set(x, y, 0); d.renderOrder = 5; refl.add(d); });
+    return { g, sd, glint, refl };
+  });
+  const bar = (m, r) => { const o = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 1, 10), m); root.add(o); return o; };
+  const bridge = bar(frameM, 0.013), straps = [bar(strapM, 0.016), bar(strapM, 0.016)];
+  const _q = new THREE.Quaternion(), _a = V3(), _b = V3(), _y = V3(0, 1, 0);
+  function link(o, a, b){ o.position.addVectors(a, b).multiplyScalar(0.5); _a.subVectors(b, a); o.scale.set(1, _a.length(), 1); o.quaternion.setFromUnitVectors(_y, _a.normalize()); }
+  function cupAt(k, sd, pos, q){
+    const A = ends.up, B = ends.down, th = lerp(A.th, B.th, k), rho = lerp(A.rho, B.rho, k);
+    pos.set(sd * lerp(A.x, B.x, k), C.y + rho * Math.sin(th), C.z + rho * Math.cos(th));
+    __qa.setFromAxisAngle(AX.y, sd * lerp(A.yaw, B.yaw, k)); __qb.setFromAxisAngle(AX.x, -lerp(A.tilt, B.tilt, k)); q.copy(__qa).multiply(__qb);
+  }
+  const P0 = V3(), P1 = V3(), inn = [V3(), V3()], out = [V3(), V3()];
+  return {
+    root, cups, C, ends,
+    attach(head, model){   // 掛在頭骨上：模型空間的座標換成頭骨的座標（只在載入時算一次）
+      model.updateMatrixWorld(true); head.add(root);
+      root.matrix.copy(head.matrixWorld).invert().multiply(model.matrixWorld); root.matrixWorldNeedsUpdate = true;
+    },
+    fx(flash, refl){   // 鏡片閃光（0–1）、映出公園的光點（0–1）
+      cups.forEach(({glint, refl: R2}) => { glint.scale.set(1 + 1.6 * flash, 0.6 + 1.0 * flash, 1); glint.material.opacity = 0.75 + 0.25 * flash;
+        R2.visible = refl > 0.001; R2.children.forEach(d => { d.material.opacity = 0.95 * refl; }); });
+    },
+    set(k){   // k：0＝額頭、1＝眼睛前面（可以稍微超過 1，做落下的彈跳）
+      lensM.opacity = lerp(0.95, 0.4, clamp01(k));
+      cups.forEach(({g, sd}, i) => { cupAt(k, sd, g.position, g.quaternion);
+        inn[i].set(-sd * (R + TUBE * 0.5), 0, 0).applyQuaternion(g.quaternion).add(g.position);
+        out[i].set(sd * (R + TUBE * 0.5), 0, -0.01).applyQuaternion(g.quaternion).add(g.position); });
+      P0.copy(inn[0]); P1.copy(inn[1]); _b.addVectors(P0, P1).multiplyScalar(0.5); _a.subVectors(_b, C).normalize().multiplyScalar(0.02); P0.add(_a); P1.add(_a);
+      link(bridge, P0, P1);
+      out.forEach((o, i) => { P1.set(cups[i].sd * ANCHOR.x, ANCHOR.y, ANCHOR.z); link(straps[i], o, P1); });
+    },
+  };
+})();
+
+
+// ---------- 摸摸的手（和其他寶寶頁一樣的手套手，從右上方伸進來，在頭頂來回摸兩下）----------
+const HAND = (() => {
+  const hand = new THREE.Group(); hand.visible = false; scene.add(hand);
+  const glove = new THREE.MeshStandardMaterial({color:0xfff4e4, roughness:0.85}), cuffM = new THREE.MeshStandardMaterial({color:0xf5a524, roughness:0.7}), pad = new THREE.MeshStandardMaterial({color:0xffc9c2, roughness:0.9});
+  const ball = new THREE.SphereGeometry(1, 32, 24);
+  const palm = new THREE.Mesh(ball, glove); palm.scale.set(0.17, 0.08, 0.145); hand.add(palm);
+  const tip = new THREE.Mesh(ball, glove); tip.scale.set(0.11, 0.075, 0.135); tip.position.set(-0.12, 0.0, 0); hand.add(tip);
+  const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.045, 0.06, 8, 16), glove); thumb.quaternion.setFromEuler(new THREE.Euler(Math.PI/2, 0, -0.5)); thumb.position.set(-0.04, 0.0, -0.14); hand.add(thumb);
+  const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.115, 0.07, 32), cuffM); AXQ(cuff, 'z', Math.PI/2); cuff.position.set(0.19, 0.01, 0); hand.add(cuff);
+  const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.09, 0.6, 24), glove); AXQ(arm, 'z', -(Math.PI/2 - 0.5)); arm.position.set(0.48, 0.15, 0); hand.add(arm);
+  [[-0.13, 0.065, -0.05], [-0.15, 0.06, 0.03], [-0.04, 0.075, 0.0]].forEach(([x, y, z], i) => { const d = new THREE.Mesh(ball, pad); const r = i === 2 ? 0.04 : 0.022; d.scale.set(r, 0.012, r); d.position.set(x, y, z); hand.add(d); });
+  const pivot = new THREE.Object3D(), q0 = new THREE.Quaternion(), q = new THREE.Quaternion(), hc = V3(), n = V3(), v = V3(), want = V3(), xA = V3(), zA = V3(), M4 = new THREE.Matrix4();
+  let idx = [];
+  return {
+    attach(head, mdl){   // 頭的中心掛在頭骨上；頭頂附近的頂點（量手要停多高）
+      head.add(pivot); pivot.position.copy(head.worldToLocal(mdl.localToWorld(GOG.C.clone()))); pivot.updateWorldMatrix(true, false); pivot.getWorldQuaternion(q0); q0.invert();
+      const P = skinned.geometry.attributes.position; for (let i = 0; i < P.count; i += 2) if (P.getY(i) > 1.25) idx.push(i);
+    },
+    update(on, t){
+      hand.visible = on; if (!on) return false;
+      const per = 2.0, ph = (t % per) / per; let a, stroke = 0;
+      if (ph < 0.18) a = ease(ph / 0.18); else if (ph < 0.82){ a = 1; stroke = (ph - 0.18) / 0.64; } else a = 1 - ease((ph - 0.82) / 0.18);
+      const sx = Math.sin(stroke * Math.PI * 4);   // 在頭頂左右來回摸兩下（頭頂在兩隻耳朵中間、護目鏡後面）
+      pivot.getWorldPosition(hc); pivot.getWorldQuaternion(q); q.multiply(q0);
+      n.set(0.16 * sx, 1, 0.02).normalize().applyQuaternion(q);
+      skinned.updateMatrixWorld(true); let best = 0.3;
+      for (const i of idx){ skinned.getVertexPosition(i, v); v.applyMatrix4(skinned.matrixWorld).sub(hc); const d = v.dot(n); if (d <= best) continue; const o2 = v.lengthSq() - d * d; if (o2 < 0.13 * 0.13) best = d; }
+      const press = stroke > 0 ? 0.01 * Math.abs(Math.cos(stroke * Math.PI * 4)) : 0;
+      const restP = hc.clone().addScaledVector(n, best + 0.07 - press);
+      hand.position.copy(rig.localToWorld(V3(1.4, 2.4, 1.1))).lerp(restP, a);
+      want.set(0.7, 0.7, 0.15); xA.copy(want).sub(zA.copy(n).multiplyScalar(want.dot(n))).normalize(); zA.crossVectors(xA, n);
+      hand.quaternion.setFromRotationMatrix(M4.makeBasis(xA, n, zA)); hand.scale.setScalar(0.7 + 0.3 * a);
+      return stroke > 0;
+    },
+  };
+})();
+// ---------- 開心跳、摸摸用的小符號 ----------
+function emitNote(pos){ spawn(noteTexes[Math.random() < 0.5 ? 0 : 1], pos.clone(), V3((Math.random() - 0.5) * 0.4, 0.55, 0), 1.2, 0.16); }
+
+// ---------- motions ----------
+let move = 'idle', t0 = performance.now()/1000, frozen = null, gY = 0, __dE = 0.016;
+const hitT = (T, X) => T >= X && T - __dE < X;
+let __hold = 0; const EMBED = QS.get('embed') === '1';   // 才藝、餵食播一次：停在最後一格約 1 秒再回待機（App 裡只停住，由 App 切回待機）
+const blinkAt = (t, off = 0) => { const b = ((t + off) % 4.6) / 0.2; return b < 1 ? Math.sin(Math.PI * b) : 0; };
+const ears = a => { rot('EarL', 'y', a); rot('EarR', 'y', -a); };
+const earsBack = a => { rot('EarL', 'x', -a); rot('EarR', 'x', -a); };
+const sides = ['Left', 'Right'];
+function place(p){
+  for (const n of [...TL, 'Head', 'neck', 'Spine', 'Spine01', 'Spine02']) clampTo(n, 0.5);
+  QYXZ(rig.quaternion, p.ry, p.pitch, p.roll);
+  rig.position.set(p.x, p.yAbs != null ? p.yAbs : gY + p.hop, p.z);
+  rig.scale.set(1 / Math.sqrt(p.sy), p.sy, 1 / Math.sqrt(p.sy)); rig.updateMatrixWorld(true);
+}
+function walkCycle(ph, amt, arms = 0.3){
+  if (amt <= 0) return;
+  const s = Math.sin(ph);
+  rot('LeftUpLeg', 'x', -0.42 * amt * s); rot('RightUpLeg', 'x', 0.42 * amt * s);
+  rot('LeftLeg', 'x', 0.5 * amt * Math.max(0, -s)); rot('RightLeg', 'x', 0.5 * amt * Math.max(0, s));
+  rot('LeftArm', 'x', arms * amt * s); rot('RightArm', 'x', -arms * amt * s);
+  rot('Spine02', 'y', 0.05 * amt * s);
+}
+function squat(a){ for (const sd of sides){ rot(sd + 'UpLeg', 'x', -0.55 * a); rot(sd + 'Leg', 'x', 1.0 * a); rot(sd + 'Foot', 'x', -0.45 * a); } }
+function tuck(a){ for (const sd of sides){ rot(sd + 'UpLeg', 'x', -0.9 * a); rot(sd + 'Leg', 'x', 1.3 * a); rot(sd + 'Foot', 'x', -0.3 * a); } }
+function spineLean(a){ rot('Spine02', 'x', a * 0.4); rot('Spine01', 'x', a * 0.35); rot('Spine', 'x', a * 0.25); }
+function headTurn(yaw, pitch = 0){ rot('neck', 'y', yaw * 0.4); rot('Head', 'y', yaw * 0.6); rot('neck', 'x', pitch * 0.4); rot('Head', 'x', pitch * 0.6); }
+function armsFwd(a, bend = 0, inward = 0){ for (const sd of sides){ const s = sd === 'Left' ? 1 : -1; rot(sd + 'Arm', 'x', -a); rot(sd + 'Arm', 'y', -s * inward); rot(sd + 'ForeArm', 'x', -bend); } }
+function armsUp(a, wiggle = 0){ for (const sd of sides){ const s = sd === 'Left' ? 1 : -1; rot(sd + 'Arm', 'z', s * (a + wiggle * (s > 0 ? 1 : -1))); } }
+function life(p, t, k = 1){
+  const br = Math.sin(TAU * t / 3.6);
+  rot('Spine02', 'x', 0.012 * br * k); rot('Spine01', 'x', 0.012 * br * k);
+  rot('Head', 'y', 0.1 * Math.sin(t * 0.55) * k); rot('Head', 'x', 0.03 * Math.sin(t * 0.9) * k);
+  ears((0.08 * Math.sin(t * 1.9) + Math.pow(Math.max(0, Math.sin(TAU * t / 5.3)), 4) * 0.3) * k);
+  tailSway(0.55 * k, t, 1.5);
+  p.lid = Math.max(p.lid, blinkAt(t));
+}
+/* local direction (cat's yaw only) from the head to a world target, as yaw/pitch for headTurn */
+const _hp = V3();
+function lookAt(p, target, k = 1, lim = 0.85){
+  _hp.set(p.x, 1.3 + gY + p.hop, p.z);
+  const dx = target.x - _hp.x, dy = target.y - _hp.y, dz = target.z - _hp.z, c = Math.cos(p.ry), s = Math.sin(p.ry);
+  const lx = dx * c - dz * s, lz = dx * s + dz * c;
+  let yaw = Math.atan2(lx, lz), pit = -Math.atan2(dy, Math.hypot(lx, lz));
+  yaw = Math.max(-lim, Math.min(lim, yaw)); pit = Math.max(-0.5, Math.min(0.5, pit));
+  headTurn(yaw * k, pit * k);
+}
+
+
+// 飛膜：手往兩邊上抬一點、同時往前（靜止時手已經往下約 22 度；最多抬 0.32 弧度，不會平舉成 T 字）
+function wings(a, flutter = 0){ const k = Math.min(0.32, a + flutter); for (const sd of sides){ const s = sd === 'Left' ? 1 : -1; rot(sd + 'Arm', 'z', s * k); rot(sd + 'Arm', 'x', -0.45 * Math.max(0, a)); } }
+
+function poseIdle(p, t, T){
+  life(p, t);
+  headTurn(Math.sin(t * 0.45) * 0.3, 0.04 * Math.sin(t * 0.7));
+  /* 3–5 秒：張開飛膜輕輕拍兩下，打招呼 */
+  const w = bell(span(T, 3.0, 5.2));
+  if (w > 0){ wings(0.45 * w, 0.12 * w * Math.sin(t * 9)); p.happy = ease(w); earsBack(0.15 * w); p.hop = 0.03 * w * Math.abs(Math.sin(t * 4.5)); }
+  if (hitT(T, 3.4)) p.events.push('hello');
+  place(p);
+}
+function posePet(p, t, T){
+  const br = Math.sin(TAU * t / 3.0);
+  rot('Spine02', 'x', 0.015 * br); rot('Spine01', 'x', 0.015 * br);
+  /* 頭往上蹭（像在蹭你的手）、左右磨蹭、耳朵往後貼、眼睛瞇成 ^^ */
+  const k = ease(span(t, 0, 0.5));   /* 用總時間：循環接回開頭時不會重來 */
+  rot('neck', 'x', -0.1 * k); rot('Head', 'x', -0.14 * k + 0.03 * Math.sin(t * 3.2));
+  rot('Head', 'z', 0.16 * k * Math.sin(t * 1.7)); rot('Spine02', 'z', 0.05 * k * Math.sin(t * 1.7 - 0.6));
+  earsBack(0.35 * k); p.happy = k;
+  armsFwd(0.1 * k, 0.1 * k, 0);
+  tailSway(0.9, t, 3.6);
+  p.sy = 1 + 0.02 * Math.sin(t * 3.4);
+  [0.6, 1.8, 3.0, 4.2, 5.4].forEach(x => { if (hitT(T, x)) p.events.push('pet'); });
+  place(p);
+}
+function poseBinky(p, t, T){
+  life(p, t, 0.3);
+  const ph = (T % 1.4) / 1.4, air = span(ph, 0.27, 0.72), up = ph >= 0.27 && ph < 0.72;
+  /* 蹲（起跳前、落地後）→ 跳起來 → 落地蹲：每一段都從 0 開始、回到 0，接起來不會跳格 */
+  const crouch = ph < 0.27 ? Math.sin(Math.PI * ph / 0.27) : ph >= 0.72 ? Math.sin(Math.PI * (ph - 0.72) / 0.28) : 0;
+  const spread = up ? Math.sin(Math.PI * air) : 0;
+  squat(0.42 * crouch); tuck(0.35 * spread);
+  p.hop = 0.3 * spread;
+  p.sy = 1 - 0.06 * crouch + 0.05 * (up ? Math.sin(Math.PI * Math.min(1, air * 2)) : 0);
+  wings(0.15 + 0.5 * spread, 0.08 * spread * Math.sin(t * 14));
+  p.happy = 1; earsBack(0.2 * spread);
+  rot('Head', 'x', -0.08 * spread);
+  tailSway(0.7, t, 5, -0.3 * spread);
+  if (hitT(ph * 1.4, 0.42)) p.events.push('note');
+  place(p);
+}
+function poseSleep(p, t, T){
+  const br = Math.sin(TAU * t / 4.4);
+  squat(0.7); spineLean(0.3 + 0.03 * br); rot('neck', 'x', 0.15); rot('Head', 'x', 0.22 + 0.02 * br); rot('Head', 'z', 0.1);
+  for (const sd of sides){ const s = sd === 'Left' ? 1 : -1; rot(sd + 'Arm', 'z', -s * 0.12); rot(sd + 'Arm', 'x', -0.08); rot(sd + 'ForeArm', 'x', -0.12); }   /* 手放鬆垂下（往前收會翻出飛膜背面）*/
+  earsBack(0.25 + 0.03 * br); tailSway(0.15, t, 0.8); p.lid = 1;
+  place(p);
+}
+// ---------- 才藝：護目鏡戴戴（10 秒）----------
+// 抬頭看額頭的護目鏡 → 手拍拍（搆不到）→ 用力點頭，護目鏡「咚」翻下來戴好 → 左看看、右看看 → 點點頭「出發！」
+// → 頭往後仰，護目鏡「咻」翻回額頭 → 開心跳兩下
+const GG = { down: [2.4, 2.75], up: [7.25, 7.7] };
+function gogK(T){
+  if (T < GG.down[0] || T >= GG.up[1]) return 0;
+  if (T < GG.down[1]){ const u = span(T, GG.down[0], GG.down[1]); return u * u; }   // 往下越來越快
+  if (T < GG.up[0]){ const u = T - GG.down[1]; return 1 + 0.07 * Math.exp(-u * 7) * Math.sin(u * 26); }   // 落下的小彈跳
+  return 1 - ease(span(T, GG.up[0], GG.up[1]));
+}
+function poseGoggles(p, t, T){
+  life(p, t, 0.4);
+  /* 抬頭看額頭 */
+  const look = ease(span(T, 0.4, 1.0)) * (1 - ease(span(T, 2.1, 2.35)));
+  rot('neck', 'x', -0.12 * look); rot('Head', 'x', -0.18 * look);
+  /* 手往上拍兩下（搆不到額頭）*/
+  const tap = bell(span(T, 1.0, 2.2)); if (tap > 0) wings(0.5 * tap, 0.22 * tap * Math.sin((T - 1.0) * 10.5));
+  if (tap > 0) p.sad = 0.0;
+  /* 用力點頭：護目鏡翻下來 */
+  const nod = bell(span(T, 2.3, 2.95));
+  rot('neck', 'x', 0.16 * nod); rot('Head', 'x', 0.24 * nod); spineLean(0.12 * nod); squat(0.2 * nod);
+  /* 戴好了：開心 */
+  const ok = bell(span(T, 2.9, 3.7)); p.happy = Math.max(p.happy, ok); p.hop += 0.05 * ok * Math.abs(Math.sin((T - 2.9) * 7.8));
+  /* 左看看、右看看（身體跟著轉一點）*/
+  const L = ease(span(T, 3.8, 4.3)) * (1 - ease(span(T, 4.8, 5.2))), Rr = ease(span(T, 5.2, 5.7)) * (1 - ease(span(T, 6.1, 6.4)));
+  headTurn(0.5 * L - 0.5 * Rr, 0.05 * (L + Rr)); p.ry = 0.2 * L - 0.2 * Rr; rot('Spine02', 'y', 0.08 * (L - Rr));
+  const scout = Math.max(L, Rr); if (scout > 0) wings(0.12 * scout);
+  /* 點點頭「出發！」*/
+  const yes = bell(span(T, 6.4, 7.1)); rot('Head', 'x', 0.16 * yes * Math.abs(Math.sin((T - 6.4) * 9)));
+  /* 頭往後仰：護目鏡翻回額頭 */
+  const back = bell(span(T, 7.1, 7.85)); rot('neck', 'x', -0.14 * back); rot('Head', 'x', -0.22 * back); spineLean(-0.06 * back);
+  /* 開心跳兩下 */
+  const joy = ease(span(T, 7.9, 8.2)) * (1 - ease(span(T, 9.5, 9.9)));
+  if (joy > 0){ const j = Math.abs(Math.sin((T - 7.9) * Math.PI / 0.75)); p.hop += 0.16 * j * joy; wings(0.4 * joy * j, 0.1 * joy * Math.sin(t * 12)); p.happy = Math.max(p.happy, joy); tailSway(0.6 * joy, t, 5); }
+  earsBack(0.18 * Math.max(ok, joy));
+  p.gogK = gogK(T);
+  if (hitT(T, 0.6)) p.events.push('look'); if (hitT(T, 2.75)) p.events.push('dong'); if (hitT(T, 3.1)) p.events.push('ready');
+  if (hitT(T, 6.5)) p.events.push('go'); if (hitT(T, 7.5)) p.events.push('whoosh'); if (hitT(T, 8.3)) p.events.push('yay');
+  place(p);
+}
+
+// =====================================================================================================
+// 少年的三個才藝（2026-11-28 使用者確認分鏡；滑翔時手可以撐開接近水平＝規則例外，使用者 19:48 同意）
+// =====================================================================================================
+const HALF = Math.PI / 2;
+// 滑翔：飛膜撐開（手往上抬到接近水平），腿往後
+function spread(a){ const r = (S.armRest || 0) * Math.min(1, a / 0.6); for (const sd of sides){ const s = sd === 'Left' ? 1 : -1; rot(sd + 'Arm', 'z', s * (a + r)); rot(sd + 'Arm', 'x', -0.1 * a); rot(sd + 'UpLeg', 'z', -s * 0.4 * a); rot(sd + 'UpLeg', 'x', 0.45 * a); rot(sd + 'Leg', 'x', 0.25 * a); } }
+function hugArms(k){ for (const sd of sides){ const s = sd === 'Left' ? 1 : -1; rot(sd + 'Arm', 'x', -0.85 * k); rot(sd + 'Arm', 'y', -s * 0.45 * k); rot(sd + 'ForeArm', 'x', -0.5 * k); } }
+function climbArms(k, ph){ for (const sd of sides){ const s = sd === 'Left' ? 1 : -1, w = Math.sin(ph + (s > 0 ? 0 : Math.PI)); rot(sd + 'Arm', 'x', -(0.75 + 0.22 * w) * k); rot(sd + 'Arm', 'y', -s * 0.25 * k); rot(sd + 'ForeArm', 'x', -(0.45 - 0.2 * w) * k); } }
+function climbLegs(k, ph){ for (const sd of sides){ const s = sd === 'Left' ? 1 : -1, w = Math.max(0, Math.sin(ph + (s > 0 ? Math.PI : 0))); rot(sd + 'UpLeg', 'x', -0.7 * w * k); rot(sd + 'Leg', 'x', 0.9 * w * k); } }
+// 揮手（單手：舉到肩膀前上方左右搖，不舉成 T 字）
+function wave(sd, k, t){ const s = sd === 'Left' ? 1 : -1; rot(sd + 'Arm', 'x', -0.9 * k); rot(sd + 'Arm', 'z', s * (0.55 + 0.18 * Math.sin(t * 11)) * k); rot(sd + 'ForeArm', 'x', -0.55 * k); }
+
+const windTex = makeTex(gg => { const gr = gg.createLinearGradient(0, 64, 128, 64); gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(0.5, 'rgba(255,255,255,0.85)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); gg.fillStyle = gr; gg.fillRect(0, 58, 128, 12); });
+// ---------- 道具（樹、樹樁、遠方小公園、風向袋、落葉）----------
+const TP = (() => {
+  const g = new THREE.Group(); scene.add(g);
+  const bark = mat(0x8a5a30, {roughness: 0.9}), leaf = [mat(0x4f9a46), mat(0x5cae4f), mat(0x3f8a3c)], wood = mat(0xb5773f, {roughness: 0.85});
+  function tree(x, z, h, plat){
+    const t = new THREE.Group(); t.position.set(x, 0, z); g.add(t);
+    mesh(t, CYL, bark, [0, h / 2, 0], [0.25, h, 0.25]);
+    [[0, h + 0.35, 0, 0.95], [0.45, h + 0.05, 0.1, 0.6], [-0.45, h + 0.1, -0.1, 0.65], [0, h + 0.75, -0.1, 0.6]].forEach(([a, b, c, r], i) => mesh(t, ICO, leaf[i % 3], [a, b, c], r));
+    if (plat){ mesh(t, CYL, wood, [0, plat, 0], [0.55, 0.06, 0.55]); }
+    return t;
+  }
+  // ===== 樹到樹滑翔的場景（使用者 21:18 選 1、2、3、4、6、7、8、9、10、11）=====
+  const glideG = new THREE.Group(); g.add(glideG);
+  const barkTex = makeTex(gg => { gg.fillStyle = '#8a5a30'; gg.fillRect(0, 0, 128, 128); for (let i = 0; i < 26; i++){ gg.strokeStyle = i % 3 ? 'rgba(60,35,15,0.45)' : 'rgba(180,130,80,0.35)'; gg.lineWidth = 2 + (i % 4); const x = (i * 37) % 128; gg.beginPath(); gg.moveTo(x, 0); gg.bezierCurveTo(x + 6, 40, x - 6, 80, x + 3, 128); gg.stroke(); } });
+  barkTex.wrapS = barkTex.wrapT = THREE.RepeatWrapping; barkTex.repeat.set(2, 3);
+  const barkM = new THREE.MeshStandardMaterial({map: barkTex, roughness: 0.95});
+  const leafLight = mat(0x7fc25e), leafMid = mat(0x5aa84a), leafDark = mat(0x3f8a3c);
+  // 細節樹：樹皮紋、樹根往外張、伸出的樹枝、上淺下深的樹冠
+  function bigTree(x, z, h, par = glideG){
+    const t = new THREE.Group(); t.position.set(x, 0, z); par.add(t);
+    mesh(t, CYL, barkM, [0, h / 2, 0], [0.25, h, 0.25]);
+    const flare = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.42, 0.35, 16), barkM); flare.position.y = 0.17; t.add(flare);
+    [0, 2.1, 4.2].forEach(a => { const r = mesh(t, CYL, barkM, [Math.cos(a) * 0.36, 0.06, Math.sin(a) * 0.36], [0.07, 0.4, 0.07]); r.quaternion.setFromAxisAngle(V3(-Math.sin(a), 0, Math.cos(a)), 1.25); });
+    [[0.9, h - 0.6, 0.55], [-0.75, h - 0.3, -0.6], [0.3, h - 1.1, 0.3]].forEach(([dx, y, ang]) => { const b = mesh(t, CYL, barkM, [dx / 2, y + 0.15, 0], [0.06, Math.hypot(dx, 0.3) + 0.2, 0.06]); b.quaternion.setFromAxisAngle(AX.z, -Math.sign(dx) * 1.1); mesh(t, ICO, leafMid, [dx, y + 0.35, 0.05], 0.35); });
+    const crown = new THREE.Group(); crown.position.y = h; t.add(crown);
+    [[0, 0.25, 0, 1.05, leafDark], [0.5, 0.0, 0.15, 0.7, leafDark], [-0.55, 0.05, -0.1, 0.72, leafMid], [0.1, 0.75, 0.0, 0.75, leafMid], [-0.25, 0.95, 0.15, 0.5, leafLight], [0.35, 0.85, -0.2, 0.45, leafLight]].forEach(([a, b, c, r, m]) => mesh(crown, ICO, m, [a, b, c], r));
+    return { t, crown };
+  }
+  const TA = bigTree(-2.6, -0.1, 3.9), TB = bigTree(2.6, -0.1, 3.9);
+  // 起飛樹：小樹屋平台（1.6 公尺）＋欄杆（朝右邊留一個缺口起飛）＋繩梯
+  const PLAT = 1.6, woodD = mat(0x9a6a3a, {roughness: 0.85}), rope = mat(0xd8b98a, {roughness: 0.9});
+  mesh(TA.t, CYL, wood, [0, PLAT, 0], [0.75, 0.07, 0.75]);
+  for (let i = 0; i < 12; i++){ const a = i / 12 * TAU; if (Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) < 0.75) continue; mesh(TA.t, CYL, woodD, [Math.cos(a) * 0.7, PLAT + 0.22, Math.sin(a) * 0.7], [0.025, 0.42, 0.025]); }
+  { const rail = new THREE.Mesh(new THREE.TorusGeometry(0.7, 0.02, 6, 40, TAU - 1.5), woodD); rail.rotation.x = HALF; rail.rotation.z = 0.75; rail.position.y = PLAT + 0.42; TA.t.add(rail); }
+  const LADX = 0.38;   // 繩梯掛在朝右邊的那一側
+  [-0.16, 0.16].forEach(dz => mesh(TA.t, CYL, rope, [LADX, PLAT / 2, dz], [0.012, PLAT, 0.012]));
+  for (let y = 0.25; y < PLAT; y += 0.25) { const rung = mesh(TA.t, CYL, woodD, [LADX, y, 0], [0.02, 0.34, 0.02]); rung.quaternion.setFromAxisAngle(AX.x, HALF); }
+  // 降落樹：樹洞＋小鳥屋＋樹枝上 3 隻小鳥（降落時被嚇飛）
+  { const hole = mesh(TB.t, SPH, mat(0x2a1a0e, {roughness: 1}), [0, 0.75, 0.235], [0.09, 0.13, 0.03]); hole.quaternion.setFromAxisAngle(AX.x, -0.05);
+    const bh = new THREE.Group(); bh.position.set(0, 2.45, 0.3); TB.t.add(bh);
+    mesh(bh, new THREE.BoxGeometry(1, 1, 1), mat(0xe8584a), [0, 0, 0], [0.22, 0.24, 0.2]); const roof = mesh(bh, CONE, mat(0x3d82cc), [0, 0.2, 0], [0.2, 0.16, 0.2]); roof.quaternion.setFromAxisAngle(AX.y, Math.PI / 4);
+    mesh(bh, CYL, mat(0x2a1a0e), [0, 0.0, 0.101], [0.045, 0.01, 0.045]).quaternion.setFromAxisAngle(AX.x, HALF); }
+  { const br = mesh(TB.t, CYL, barkM, [0.42, 2.55, 0.08], [0.045, 0.75, 0.045]); br.quaternion.setFromAxisAngle(AX.z, -1.35); }   /* 小鳥站的樹枝 */
+  const birds = [0, 1, 2].map(i => { const b = new THREE.Group(); glideG.add(b); const bm = mat(0x3a5a8a); mesh(b, SPH, bm, [0, 0, 0], [0.06, 0.05, 0.08]); mesh(b, SPH, mat(0xf6c445), [0, 0.01, 0.08], [0.02, 0.015, 0.03]);
+    const wl = mesh(b, SPH, bm, [0.06, 0.01, 0], [0.07, 0.01, 0.04]), wr = mesh(b, SPH, bm, [-0.06, 0.01, 0], [0.07, 0.01, 0.04]); return { b, wl, wr, home: [V3(2.6, 2.79, 0.3), V3(2.6 + 0.5, 2.62, 0.05), V3(2.6 + 0.62, 2.62, 0.12)][i], dir: V3(0.6 + i * 0.3, 0.9, -0.4 + i * 0.3).normalize() }; });
+  // 背景：後面一排樹林、灌木、蘑菇、小花叢
+  [[-5.2, -4.2, 3.2], [-3.9, -5.0, 3.6], [-1.6, -5.6, 3.4], [0.6, -5.3, 3.0], [2.4, -5.8, 3.6], [4.6, -4.6, 3.3], [5.8, -3.2, 2.8]].forEach(([x, z, h], i) => {
+    const t = new THREE.Group(); t.position.set(x, 0, z); glideG.add(t); mesh(t, CYL, barkM, [0, h / 2, 0], [0.18, h, 0.18]);
+    if (i % 2) { mesh(t, CONE, leafDark, [0, h * 0.55, 0], [0.9, h * 0.75, 0.9]); mesh(t, CONE, leafMid, [0, h * 0.85, 0], [0.65, h * 0.5, 0.65]); }
+    else { mesh(t, ICO, leafDark, [0, h, 0], 0.95); mesh(t, ICO, leafMid, [0.3, h + 0.45, 0.1], 0.6); } });
+  [[-1.3, -1.6, 0.45], [0.2, -2.2, 0.55], [4.2, -1.4, 0.5], [-4.2, -1.2, 0.5], [1.4, -1.9, 0.4]].forEach(([x, z, r], i) => { mesh(glideG, ICO, i % 2 ? leafMid : leafDark, [x, r * 0.6, z], r); mesh(glideG, ICO, leafLight, [x + r * 0.5, r * 0.5, z + 0.1], r * 0.6); });
+  const cap = mat(0xe8584a, {roughness: 0.6}), dot = mat(0xffffff), stem = mat(0xf3e6cf);
+  [[-2.05, 0.45], [-2.25, 0.6], [3.1, 0.5], [-0.6, 0.9], [1.0, 1.1]].forEach(([x, z], i) => { const sc = 0.8 + (i % 3) * 0.25; mesh(glideG, CYL, stem, [x, 0.05 * sc, z], [0.025 * sc, 0.1 * sc, 0.025 * sc]); mesh(glideG, SPH, cap, [x, 0.1 * sc, z], [0.07 * sc, 0.045 * sc, 0.07 * sc]); mesh(glideG, SPH, dot, [x + 0.03 * sc, 0.135 * sc, z + 0.02 * sc], 0.012 * sc); mesh(glideG, SPH, dot, [x - 0.025 * sc, 0.13 * sc, z - 0.02 * sc], 0.01 * sc); });
+  const petal = [mat(0xffffff), mat(0xf6c445), mat(0xff8fb0), mat(0xb49bff)];
+  [[-3.4, 0.8], [-1.0, 1.4], [0.5, 0.6], [1.9, 1.3], [3.6, 0.9], [-2.9, 1.6], [4.3, 0.2], [-0.2, 1.9]].forEach(([x, z], i) => { for (let k = 0; k < 5; k++){ const a = k * 1.3 + i, px = x + Math.cos(a) * 0.12, pz = z + Math.sin(a) * 0.12; mesh(glideG, CYL, leafMid, [px, 0.06, pz], [0.008, 0.12, 0.008]); mesh(glideG, SPH, petal[(i + k) % 4], [px, 0.13, pz], 0.03); } });
+  // ===== 樹梢偵查的場景（使用者 21:39 選 1–13）=====
+  const scoutG = new THREE.Group(); g.add(scoutG);
+  // 1. 樹樁：樹皮紋、年輪切面、根部外張、苔蘚、2 朵小香菇、一株小嫩芽
+  { const ringTex = makeTex(gg => { gg.fillStyle = '#e2bc86'; gg.fillRect(0, 0, 128, 128); for (let r = 6; r < 64; r += 7){ gg.strokeStyle = r % 2 ? 'rgba(150,95,45,0.55)' : 'rgba(170,115,60,0.35)'; gg.lineWidth = 2; gg.beginPath(); gg.ellipse(64 + r * 0.04, 64, r, r * 0.96, 0, 0, TAU); gg.stroke(); } gg.strokeStyle = 'rgba(120,75,35,0.5)'; gg.lineWidth = 2; gg.beginPath(); gg.moveTo(66, 66); gg.lineTo(110, 92); gg.stroke(); gg.strokeStyle = '#7a4b25'; gg.lineWidth = 6; gg.beginPath(); gg.arc(64, 64, 61, 0, TAU); gg.stroke(); });
+    const st = new THREE.Group(); st.position.set(0, 0, -0.6); scoutG.add(st);
+    mesh(st, CYL, barkM, [0, 0.275, 0], [0.42, 0.55, 0.42]);
+    const fl = new THREE.Mesh(new THREE.CylinderGeometry(0.43, 0.56, 0.16, 20), barkM); fl.position.y = 0.08; st.add(fl);
+    const top = new THREE.Mesh(new THREE.CircleGeometry(0.42, 40), new THREE.MeshStandardMaterial({map: ringTex, roughness: 0.9})); top.rotation.x = -HALF; top.position.y = 0.552; st.add(top);
+    [0.4, 1.9, 3.3, 4.6].forEach(a => { const r = mesh(st, CYL, barkM, [Math.cos(a) * 0.5, 0.05, Math.sin(a) * 0.5], [0.07, 0.34, 0.07]); r.quaternion.setFromAxisAngle(V3(-Math.sin(a), 0, Math.cos(a)), 1.3); });
+    const moss = mat(0x6a9a3a, {roughness: 1}), moss2 = mat(0x84b04a, {roughness: 1});
+    [[2.3, 0.5, 0.11], [2.7, 0.46, 0.08], [3.9, 0.49, 0.1], [5.6, 0.47, 0.09], [0.9, 0.2, 0.1], [4.4, 0.15, 0.12]].forEach(([a, y, r], i) => mesh(st, SPH, i % 2 ? moss2 : moss, [Math.cos(a) * 0.42, y, Math.sin(a) * 0.42], [r, r * 0.45, r]));
+    [[-0.5, 0.3, 1], [-0.62, 0.42, 0.75]].forEach(([x, z, sc]) => { const m = new THREE.Group(); m.position.set(x, 0, z - 0.6 + 0.6); st.add(m); mesh(m, CYL, stem, [0, 0.06 * sc, 0], [0.03 * sc, 0.12 * sc, 0.03 * sc]); mesh(m, SPH, cap, [0, 0.12 * sc, 0], [0.085 * sc, 0.055 * sc, 0.085 * sc]); mesh(m, SPH, dot, [0.035 * sc, 0.165 * sc, 0.025 * sc], 0.014 * sc); mesh(m, SPH, dot, [-0.03 * sc, 0.16 * sc, -0.02 * sc], 0.012 * sc); });
+    const sp = new THREE.Group(); sp.position.set(0.52, 0, 0.32); st.add(sp); mesh(sp, CYL, leafMid, [0, 0.08, 0], [0.012, 0.16, 0.012]);
+    [-1, 1].forEach(sd => { const l = mesh(sp, SPH, leafLight, [sd * 0.045, 0.16, 0], [0.05, 0.012, 0.028]); l.rotation.z = sd * 0.35; }); }
+  // 2. 近處：小花、石頭、會被風吹動的草；兩側各一棵樹把畫面框起來
+  const tufts = []; { const blade = new THREE.ConeGeometry(0.018, 0.2, 4), gm = [leafMid, leafDark, leafLight];
+    for (let i = 0; i < 46; i++){ const a = i * 2.39996, r = 0.7 + (i * 0.618 % 1) * 2.6, x = Math.cos(a) * r, z = Math.sin(a) * r - 0.6; if (Math.abs(x) < 0.45 && z > -1.1) continue;
+      const tg = new THREE.Group(); tg.position.set(x, 0, z); scoutG.add(tg); for (let k = 0; k < 3; k++){ const b = new THREE.Mesh(blade, gm[(i + k) % 3]); b.position.set((k - 1) * 0.03, 0.1, (k % 2) * 0.02); b.rotation.z = (k - 1) * 0.25; tg.add(b); } tufts.push({tg, ph: i * 0.7}); } }
+  [[-1.2, 0.5], [1.3, 0.2], [-0.9, -1.8], [1.6, -1.5], [-1.9, -0.4], [0.9, 1.1]].forEach(([x, z], i) => { for (let k = 0; k < 4; k++){ const a = k * 1.6 + i, px = x + Math.cos(a) * 0.1, pz = z + Math.sin(a) * 0.1; mesh(scoutG, CYL, leafMid, [px, 0.05, pz], [0.008, 0.1, 0.008]); mesh(scoutG, SPH, petal[(i + k) % 4], [px, 0.11, pz], 0.028); } });
+  const stoneM = mat(0xa9a49a, {roughness: 0.9}); [[0.75, -0.2, 0.12], [-0.85, -1.2, 0.09], [1.1, -1.0, 0.07], [-1.5, 0.9, 0.1]].forEach(([x, z, r]) => mesh(scoutG, ICO, stoneM, [x, r * 0.4, z], [r, r * 0.65, r * 0.85]));
+  const frameL = bigTree(-2.6, -1.4, 2.9, scoutG), frameR = bigTree(3.4, -0.3, 2.7, scoutG);
+  // 3. 遠景三層：近處小丘、中間的山坡（公園在這裡）、最遠的淡藍色山脈
+  mesh(scoutG, SPH, mat(0x86c271, {roughness: 1}), [-1.6, -0.25, -4.2], [2.2, 0.8, 1.4]);
+  const HILL = V3(2.9, 0, -7.4); mesh(scoutG, SPH, mat(0x96cc7c, {roughness: 1}), [HILL.x, -0.6, HILL.z], [4.2, 1.6, 2.6]);
+  [[-9, -17, 4.2, 0xb4cfe0], [-3.5, -18, 5.2, 0xa9c6da], [2.5, -17.5, 4.6, 0xb8d2e2], [8, -18, 5.4, 0xaac7db], [13, -16.5, 4.0, 0xbcd5e4]].forEach(([x, z, h, c]) => mesh(scoutG, CONE, mat(c, {roughness: 1}), [x, h / 2 - 0.3, z], [h * 1.1, h, h * 0.6]));
+  // 4. 慢慢飄的雲（左邊那朵是往左看時看到的）
+  const cloudM = new THREE.MeshStandardMaterial({color: 0xffffff, roughness: 1, emissive: 0xffffff, emissiveIntensity: 0.25});
+  const clouds = [[-2.6, 3.2, -5, 0.05], [1.0, 4.4, -9, 0.08], [6.5, 4.0, -10, 0.06]].map(([x, y, z, v]) => { const c = new THREE.Group(); c.position.set(x, y, z); scoutG.add(c); [[0, 0, 0, 0.6], [0.55, -0.08, 0.1, 0.45], [-0.55, -0.1, 0, 0.42], [0.2, 0.25, 0, 0.42]].forEach(([a, b, d, r]) => mesh(c, SPH, cloudM, [a, b, d], [r, r * 0.75, r * 0.7])); return {c, x, v}; });
+  // 5. 遠方的小公園：先「叮」一下發光，再一樣一樣冒出來（地面、溜滑梯、鞦韆、旗子、小樹）；光點往上飄
+  const park = new THREE.Group(); park.position.set(HILL.x, 0.95, HILL.z + 0.3); park.scale.setScalar(1.25); scoutG.add(park);
+  const parts = [];
+  const part = (t0, build) => { const q = new THREE.Group(); park.add(q); build(q); q.scale.setScalar(0.001); parts.push({q, t0}); return q; };
+  part(0, q => mesh(q, CYL, mat(0x7fc26a), [0, 0.02, 0], [1.5, 0.04, 1.0]));
+  part(0.25, q => { q.position.set(-0.55, 0, 0.05); mesh(q, CONE, mat(0xe8584a), [0, 1.0, 0], [0.42, 0.38, 0.42]); mesh(q, CYL, mat(0x3d82cc), [0, 0.4, 0], [0.06, 0.8, 0.06]); const sl = mesh(q, CYL, mat(0xf6c445), [0.36, 0.42, 0.08], [0.12, 0.9, 0.04]); sl.quaternion.setFromAxisAngle(AX.z, 0.8); });
+  part(0.5, q => { q.position.set(0.35, 0, 0.25); const fr = mat(0x3d82cc); [-0.3, 0.3].forEach(x => { const l = mesh(q, CYL, fr, [x, 0.35, 0], [0.03, 0.75, 0.03]); l.rotation.z = -Math.sign(x) * 0.12; }); const tb = mesh(q, CYL, fr, [0, 0.72, 0], [0.025, 0.7, 0.025]); tb.rotation.z = HALF;
+    [-0.13, 0.13].forEach((x, i) => { mesh(q, CYL, mat(0x666666), [x, 0.5, 0], [0.006, 0.42, 0.006]); mesh(q, new THREE.BoxGeometry(1, 1, 1), mat(i ? 0xe8584a : 0xf6c445), [x, 0.3, 0], [0.12, 0.02, 0.07]); }); });
+  part(0.75, q => { q.position.set(0.05, 0, -0.3); mesh(q, CYL, mat(0xffffff), [0, 0.5, 0], [0.02, 1.0, 0.02]); mesh(q, new THREE.BoxGeometry(1, 1, 1), mat(0xe8584a), [0.12, 0.9, 0], [0.24, 0.15, 0.01]); });
+  part(1.0, q => { q.position.set(0.95, 0, -0.25); mesh(q, ICO, leaf[0], [0, 0.8, 0], 0.42); mesh(q, CYL, bark, [0, 0.3, 0], [0.07, 0.6, 0.07]); });
+  part(1.15, q => { q.position.set(-1.05, 0, -0.2); mesh(q, ICO, leaf[1], [0, 0.65, 0], 0.32); mesh(q, CYL, bark, [0, 0.25, 0], [0.06, 0.5, 0.06]); });
+  const glowMap = makeTex(gg => { const r = gg.createRadialGradient(64, 64, 4, 64, 64, 62); r.addColorStop(0, 'rgba(255,236,150,0.9)'); r.addColorStop(1, 'rgba(255,220,120,0)'); gg.fillStyle = r; gg.fillRect(0, 0, 128, 128); });
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({map: glowMap, transparent: true, depthWrite: false})); glow.scale.set(3.4, 3.4, 1); glow.position.y = 0.6; park.add(glow);
+  // 6. 公園後面那一塊天空跟著變亮
+  const skyGlow = new THREE.Sprite(new THREE.SpriteMaterial({map: glowMap, transparent: true, depthWrite: false, opacity: 0})); skyGlow.scale.set(10, 7, 1); skyGlow.position.set(HILL.x + 0.5, 2.6, HILL.z - 4); scoutG.add(skyGlow);
+  const flash = new THREE.Sprite(new THREE.SpriteMaterial({map: makeTex(gg => { gg.translate(64, 64); gg.fillStyle = 'rgba(255,250,210,1)'; for (let i = 0; i < 4; i++){ gg.rotate(Math.PI / 4); gg.beginPath(); gg.moveTo(0, -60); gg.lineTo(7, 0); gg.lineTo(0, 60); gg.lineTo(-7, 0); gg.fill(); } const r = gg.createRadialGradient(0, 0, 0, 0, 0, 26); r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(1, 'rgba(255,255,255,0)'); gg.fillStyle = r; gg.fillRect(-30, -30, 60, 60); }), transparent: true, depthWrite: false, opacity: 0}));
+  flash.position.set(HILL.x, 1.8, HILL.z + 0.3); scoutG.add(flash);
+  const motes = []; for (let i = 0; i < 14; i++){ const m = new THREE.Sprite(new THREE.SpriteMaterial({map: glowMap, transparent: true, depthWrite: false})); m.scale.setScalar(0.22); park.add(m); motes.push({m, ph: i / 14, x: Math.cos(i * 2.4) * (0.4 + (i % 3) * 0.35), z: Math.sin(i * 2.4) * 0.45}); }
+  // 11. 小蝴蝶：繞著樹樁飛 → 他往左看時剛好飛過去 → 最後停在樹樁邊上 → 他跳下來時又飛走
+  const bfly = new THREE.Group(); scoutG.add(bfly); const wingM = new THREE.MeshStandardMaterial({color: 0xff9fc2, side: THREE.DoubleSide, roughness: 0.6, emissive: 0xff7fae, emissiveIntensity: 0.15});
+  mesh(bfly, SPH, mat(0x3a2a20), [0, 0, 0], [0.012, 0.012, 0.05]);
+  const bw = [1, -1].map(sd => { const p = new THREE.Group(); bfly.add(p); const w1 = new THREE.Mesh(new THREE.CircleGeometry(0.05, 16), wingM); w1.position.set(sd * 0.045, 0, 0.015); w1.rotation.x = -HALF; p.add(w1); const w2 = new THREE.Mesh(new THREE.CircleGeometry(0.035, 16), wingM); w2.position.set(sd * 0.035, 0, -0.035); w2.rotation.x = -HALF; p.add(w2); return {p, sd}; });
+  const BF_REST = V3(0.39, 0.57, -0.55);
+  function bflyAt(T, out){
+    if (T < 3.9){ const a = T * 1.6; return out.set(Math.cos(a) * 0.95, 0.95 + 0.15 * Math.sin(T * 3.1), -0.6 + Math.sin(a) * 0.75); }
+    const A = V3(Math.cos(3.9 * 1.6) * 0.95, 0.95 + 0.15 * Math.sin(3.9 * 3.1), -0.6 + Math.sin(3.9 * 1.6) * 0.75);
+    const L = V3(-1.25, 1.85, -0.5 + 0.4 * Math.sin(T * 1.3));
+    if (T < 4.9) return out.lerpVectors(A, L, ease(span(T, 3.9, 4.9))).add(V3(0, 0.08 * Math.sin(T * 9), 0));
+    if (T < 8.4) return out.copy(L).add(V3(0.35 * Math.sin(T * 1.1), 0.1 * Math.sin(T * 4.3), 0.3 * Math.cos(T * 0.9)));
+    const L2 = V3(-1.25 + 0.35 * Math.sin(8.4 * 1.1), 1.85 + 0.1 * Math.sin(8.4 * 4.3), -0.5 + 0.4 * Math.sin(8.4 * 1.3) + 0.3 * Math.cos(8.4 * 0.9));
+    if (T < 9.2){ const u = ease(span(T, 8.4, 9.2)); return out.lerpVectors(L2, BF_REST, u).add(V3(0, 0.25 * Math.sin(Math.PI * u), 0)); }
+    if (T < 10.65) return out.copy(BF_REST);
+    const u = span(T, 10.65, 12); return out.copy(BF_REST).add(V3(0.9 * u, 1.3 * u + 0.05 * Math.sin(T * 9), -0.4 * u));
+  }
+  const _bp = V3(), _bq = V3();
+  // ===== 尾巴風向標的場景（使用者 23:25 選 1–14）=====
+  const windG = new THREE.Group(); g.add(windG);
+  // 1. 長草：風吹過一排一排倒下去（波浪跟著風的方向走）
+  const GN = 520, grassGeo = new THREE.ConeGeometry(0.022, 0.38, 3); grassGeo.translate(0, 0.19, 0);
+  const grass = new THREE.InstancedMesh(grassGeo, new THREE.MeshStandardMaterial({roughness: 0.9}), GN); windG.add(grass);
+  const GP = []; { let i = 0, k = 0; const cc = [0x5aa84a, 0x6fbf55, 0x4f9a46, 0x86c96a], col = new THREE.Color();
+    while (i < GN && k < 20000){ k++; const x = ((k * 0.7548776) % 1) * 9.4 - 4.7, z = ((k * 0.5698403) % 1) * 5.2 - 3.6;
+      if (Math.abs(x) < 1.25 && z > -1.3) continue; if (Math.hypot(x - 1.45, z + 0.7) < 0.35) continue;
+      GP.push({x, z, h: 0.75 + ((k * 0.371) % 1) * 0.6, yaw: (k * 2.3) % TAU}); grass.setColorAt(i, col.setHex(cc[k % 4])); i++; } }
+  const _gm = new THREE.Matrix4(), _gq = new THREE.Quaternion(), _ge = new THREE.Euler(), _gs = V3(), _gv = V3();
+  // 2. 小紙風車（風大轉快，風轉向時慢下來、停一下、反著轉）
+  const pinCols = [[0xe8584a, 0xf6c445, 0x4aa3df, 0x5cae4f], [0xff8fb0, 0xffffff, 0xb49bff, 0xf6c445], [0x4aa3df, 0xe8584a, 0xffffff, 0x5cae4f]];
+  const pins = [[-1.7, 0.7, 0.62], [2.4, 0.35, 0.55], [-2.8, -1.2, 0.7]].map(([x, z, h], i) => { mesh(windG, CYL, mat(0xf3e6cf), [x, h / 2, z], [0.012, h, 0.012]);
+    const hub = new THREE.Group(); hub.position.set(x, h, z + 0.02); hub.scale.setScalar(1.4); windG.add(hub); mesh(hub, SPH, mat(0xf6c445), [0, 0, 0.01], 0.022);
+    for (let k = 0; k < 4; k++){ const sh = new THREE.Shape(); sh.moveTo(0, 0); sh.lineTo(0.13, 0.02); sh.lineTo(0.02, 0.13); sh.lineTo(0, 0); const bl = new THREE.Mesh(new THREE.ShapeGeometry(sh), new THREE.MeshStandardMaterial({color: pinCols[i][k], side: THREE.DoubleSide, roughness: 0.6})); bl.rotation.z = k * HALF; hub.add(bl); }
+    return hub; });
+  // 3. 蒲公英：風一吹，種子沿著風向飄走
+  const DAN = V3(0.95, 0, 0.75); { const st = mat(0x6f9a3f); [[0, 0, 0.26], [0.07, 0.04, 0.2], [-0.06, 0.05, 0.23]].forEach(([dx, dz, h]) => { mesh(windG, CYL, st, [DAN.x + dx, h / 2, DAN.z + dz], [0.006, h, 0.006]); mesh(windG, SPH, mat(0xffffff, {roughness: 1}), [DAN.x + dx, h + 0.02, DAN.z + dz], 0.045); });
+    [[-0.08, -0.06], [0.1, -0.05], [0.0, 0.09]].forEach(([dx, dz]) => { const l = mesh(windG, SPH, leafMid, [DAN.x + dx, 0.015, DAN.z + dz], [0.06, 0.01, 0.025]); l.rotation.y = Math.atan2(dz, dx); }); }
+  const seedTex = makeTex(gg => { gg.translate(64, 64); gg.strokeStyle = 'rgba(255,255,255,0.95)'; gg.lineWidth = 4; for (let i = 0; i < 10; i++){ const a = i / 10 * TAU; gg.beginPath(); gg.moveTo(0, 0); gg.lineTo(Math.cos(a) * 46, Math.sin(a) * 46); gg.stroke(); } gg.fillStyle = '#fff'; gg.beginPath(); gg.arc(0, 0, 9, 0, TAU); gg.fill(); });
+  const seeds = []; for (let i = 0; i < 16; i++){ const m = new THREE.Sprite(new THREE.SpriteMaterial({map: seedTex, transparent: true, depthWrite: false})); m.scale.setScalar(0.11); windG.add(m); seeds.push({m, ph: i / 16, dy: (i * 0.37) % 1}); }
+  // 4. 風向袋：紅白條紋、底座、杆頂的小箭頭跟著轉
+  const POLE = V3(1.45, 0, -0.7);
+  mesh(windG, CYL, mat(0xdddddd), [POLE.x, 0.8, POLE.z], [0.03, 1.6, 0.03]); mesh(windG, new THREE.BoxGeometry(1, 1, 1), mat(0x9a9a9a, {roughness: 0.8}), [POLE.x, 0.04, POLE.z], [0.22, 0.08, 0.22]);
+  const sock = new THREE.Group(); sock.position.set(POLE.x, 1.5, POLE.z); windG.add(sock);
+  { const stripe = makeTex(gg => { for (let i = 0; i < 5; i++){ gg.fillStyle = i % 2 ? '#ffffff' : '#e8584a'; gg.fillRect(0, i * 128 / 5, 128, 128 / 5 + 1); } });
+    const c = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.05, 0.6, 20, 1, true), new THREE.MeshStandardMaterial({map: stripe, side: THREE.DoubleSide, roughness: 0.7})); c.geometry.rotateZ(HALF);
+    c.position.x = 0.32; sock.add(c);
+    mesh(sock, new THREE.TorusGeometry(0.11, 0.012, 6, 24), mat(0x8a8a8a), [0.02, 0, 0], 1).rotation.y = HALF; }
+  const vane = new THREE.Group(); vane.position.set(POLE.x, 1.66, POLE.z); windG.add(vane);
+  { const vm = mat(0x3d4a55, {roughness: 0.5}); mesh(vane, SPH, vm, [0, -0.02, 0], 0.025); const sh = mesh(vane, CYL, vm, [0, 0.02, 0], [0.01, 0.34, 0.01]); sh.rotation.z = HALF;
+    const tip = mesh(vane, CONE, mat(0xe8584a), [0.19, 0.02, 0], [0.035, 0.07, 0.035]); tip.rotation.z = -HALF; mesh(vane, new THREE.BoxGeometry(1, 1, 1), mat(0xf6c445), [-0.16, 0.04, 0], [0.08, 0.07, 0.006]); }
+  // 5. 背景：遠處山丘上的大風車；跟著風飄的雲
+  { mesh(windG, SPH, mat(0x96cc7c, {roughness: 1}), [2.4, -0.7, -11.5], [3.6, 1.9, 2.4]); }
+  const mill = new THREE.Group(); mill.position.set(2.2, 1.1, -11.0); windG.add(mill);
+  { mesh(mill, CONE, mat(0xf3ead8, {roughness: 0.8}), [0, 1.0, 0], [0.45, 2.0, 0.45]); mesh(mill, CONE, mat(0xc0564a), [0, 2.15, 0], [0.36, 0.4, 0.36]); mesh(mill, new THREE.BoxGeometry(1, 1, 1), mat(0x7a4b2a), [0, 0.25, 0.3], [0.18, 0.32, 0.05]); }
+  const millB = new THREE.Group(); millB.position.set(0, 1.7, 0.34); mill.add(millB);
+  for (let k = 0; k < 4; k++){ const arm = new THREE.Group(); arm.rotation.z = k * HALF; millB.add(arm); mesh(arm, new THREE.BoxGeometry(1, 1, 1), mat(0x8a5a30), [0, 0.6, 0], [0.04, 1.2, 0.03]); mesh(arm, new THREE.BoxGeometry(1, 1, 1), mat(0xffffff, {roughness: 0.9}), [0.09, 0.7, 0], [0.16, 0.9, 0.01]); }
+  mesh(millB, SPH, mat(0x5a3a20), [0, 0, 0.03], 0.07);
+  const cloudM2 = new THREE.MeshStandardMaterial({color: 0xffffff, roughness: 1, emissive: 0xffffff, emissiveIntensity: 0.25});
+  const wclouds = [[-6, 4.6, -12], [-1, 5.2, -14], [4, 4.4, -12], [8, 5.0, -15]].map(([x, y, z]) => { const c = new THREE.Group(); c.position.set(x, y, z); windG.add(c); [[0, 0, 0, 0.7], [0.65, -0.1, 0.1, 0.5], [-0.6, -0.12, 0, 0.48], [0.2, 0.3, 0, 0.48]].forEach(([a, b2, d, r]) => mesh(c, SPH, cloudM2, [a, b2, d], [r, r * 0.75, r * 0.7])); return {c, x}; });
+  // 6. 彩旗串：跟著風飄，風轉向時反過來
+  const flags = []; { const A = V3(-3.4, 2.0, -4.6), B = V3(3.6, 2.0, -4.6), n = 16, cols = [0xe8584a, 0xf6c445, 0x6fb7e0, 0xffffff];
+    const pts = []; for (let i = 0; i <= 24; i++){ const u = i / 24; pts.push(V3(lerp(A.x, B.x, u), A.y - 0.35 * 4 * u * (1 - u), A.z)); }
+    const rp = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 48, 0.008, 5), mat(0xf3ead8)); windG.add(rp);
+    const tri = new THREE.Shape(); tri.moveTo(-0.11, 0); tri.lineTo(0.11, 0); tri.lineTo(0, -0.22); tri.lineTo(-0.11, 0); const tg = new THREE.ShapeGeometry(tri);
+    for (let i = 0; i < n; i++){ const u = (i + 0.5) / n, f = new THREE.Mesh(tg, new THREE.MeshStandardMaterial({color: cols[i % 4], side: THREE.DoubleSide, roughness: 0.7})); f.position.set(lerp(A.x, B.x, u), A.y - 0.35 * 4 * u * (1 - u), A.z); windG.add(f); flags.push({f, ph: i * 0.9}); } }
+  // 7. 白色風線：從風吹來的那一邊掃過去
+  const wlines = []; for (let i = 0; i < 12; i++){ const m = new THREE.Sprite(new THREE.SpriteMaterial({map: windTex, transparent: true, depthWrite: false, opacity: 0})); m.scale.set(1.6 + (i % 3) * 0.5, 0.35, 1); windG.add(m); wlines.push({m, ph: (i * 0.618) % 1, y: 0.4 + ((i * 0.37) % 1) * 2.4, z: -2.6 + ((i * 0.53) % 1) * 3.0}); }
+  const leaves = []; { const lg = new THREE.PlaneGeometry(0.09, 0.06), cols = [0x8cc05a, 0xf6c445, 0xe8994a];
+    for (let i = 0; i < 12; i++){ const m = new THREE.Mesh(lg, new THREE.MeshStandardMaterial({color: cols[i % 3], side: THREE.DoubleSide})); windG.add(m); leaves.push({m, ph: i * 0.83, y: 0.3 + (i % 5) * 0.32, z: -1.2 + (i % 4) * 0.5}); } }
+  // 風吹過的總量（風車、雲、草浪用）：先把 0–12 秒每 0.02 秒的累積算好，同一時間每次都一樣
+  let WI = null; const windInt = T => { if (!WI){ WI = [0]; for (let i = 1; i <= 650; i++) WI.push(WI[i - 1] + windAt(i * 0.02) * 0.02); } const f = clamp01(T / 13) * 650, i = Math.min(649, Math.floor(f)); return lerp(WI[i], WI[i + 1], f - i); };
+  let windSm = 0;
+  return {
+    TA, TB, PLAT,
+    parkPos(){ return park.getWorldPosition(V3()).add(V3(0, 0.8, 0)); },
+    BF_REST,
+    place(p, dt){
+      glideG.visible = move === 'glide'; scoutG.visible = move === 'scout'; windG.visible = move === 'wind';
+      if (move === 'glide'){ const T = p.T, a = T - GL.landT;
+        TB.crown.rotation.z = a > 0 ? 0.07 * Math.exp(-a * 2.5) * Math.sin(a * 22) : 0;   /* 降落撞到樹幹，樹冠抖一下 */
+        birds.forEach((B, i) => { const f = Math.max(0, a - i * 0.08); B.b.position.copy(B.home).addScaledVector(B.dir, f * f * 1.6 + f * 0.8); B.b.visible = f < 2.5;
+          B.b.quaternion.setFromAxisAngle(AX.y, Math.atan2(B.dir.x, B.dir.z) * (f > 0 ? 1 : 0)); const fl = f > 0 ? 0.9 * Math.sin(T * 40 + i) : 0.15 * Math.sin(T * 2 + i); B.wl.rotation.z = fl; B.wr.rotation.z = -fl; }); }
+      if (move === 'scout'){ const T = p.T, k = p.park || 0, pop = p.parkPop;
+        park.visible = k > 0.001; glow.material.opacity = 0.9 * k; skyGlow.material.opacity = 0.55 * k;
+        parts.forEach(P => { const u = clamp01((pop - P.t0) / 0.35), s = u <= 0 ? 0.001 : 1 + 0.25 * Math.sin(Math.PI * u) * (1 - u); P.q.scale.setScalar(Math.max(0.001, u < 1 ? ease(u) * s : 1) * Math.max(0.001, p.parkOut)); });
+        const fl = bell(span(T, 6.05, 6.55)); flash.material.opacity = fl; flash.scale.setScalar(0.4 + 1.6 * fl); flash.material.rotation = T * 1.5;
+        motes.forEach(M => { const y = ((T * 0.35 + M.ph) % 1); M.m.position.set(M.x + 0.05 * Math.sin(T * 2 + M.ph * 9), 0.2 + y * 1.8, M.z); M.m.material.opacity = k * Math.sin(Math.PI * y) * 0.9; });
+        clouds.forEach(C => { C.c.position.x = C.x + C.v * T; });
+        tufts.forEach(F => { F.tg.rotation.z = 0.14 * Math.sin(T * 2.2 + F.ph) + 0.06; F.tg.rotation.x = 0.05 * Math.sin(T * 1.7 + F.ph); });   /* 12. 風吹草動 */
+        [frameL, frameR].forEach((F, i) => { F.crown.rotation.z = 0.025 * Math.sin(T * 1.3 + i * 2); });
+        bflyAt(T, _bp); bflyAt(T + 0.05, _bq); bfly.position.copy(_bp); const dx = _bq.x - _bp.x, dz = _bq.z - _bp.z; if (Math.hypot(dx, dz) > 1e-4) bfly.rotation.y = Math.atan2(dx, dz);
+        const rest = T > 9.2 && T < 10.65, fa = rest ? 0.25 + 0.35 * (0.5 + 0.5 * Math.sin(T * 3)) : 0.2 + 1.0 * (0.5 + 0.5 * Math.sin(T * 32)); bw.forEach(W => { W.p.rotation.z = -W.sd * fa; }); }
+      if (move === 'wind'){ const T = p.T, w0 = p.wind || 0, w = w0 * (1 + 0.6 * (p.gust || 0)), W = windInt(T), aw = Math.abs(w); windSm = w;
+        const dirA = HALF * (1 - Math.max(-1, Math.min(1, w0 * 4)));   /* 0＝風往右吹，π＝往左；轉向時連續轉過去 */
+        sock.rotation.set(0, dirA, -0.9 * (1 - Math.min(1, aw)) + 0.06 * aw * Math.sin(T * 13)); vane.rotation.y = dirA + 0.05 * Math.sin(T * 7) * aw;   /* 風向袋指向風吹去的方向，沒風時垂下來 */
+        GP.forEach((G, i) => { const b = w * (0.18 + 0.32 * (0.5 + 0.5 * Math.sin(1.7 * G.x + 0.6 * G.z - 4.5 * W))) + 0.04 * Math.sin(T * 3 + i);   /* 1. 草浪 */
+          _ge.set(0.08 * Math.sin(G.yaw), 0, -b); _gq.setFromEuler(_ge); _gs.set(1, G.h, 1); _gm.compose(_gv.set(G.x, 0, G.z), _gq, _gs); grass.setMatrixAt(i, _gm); }); grass.instanceMatrix.needsUpdate = true;
+        pins.forEach((P, i) => { P.rotation.z = -(W * 9 + i); });   /* 2. 紙風車 */
+        seeds.forEach(S => { const age = ((T * 0.45 + S.ph) % 1) * 2.4, d = Math.sign(w0); S.m.visible = aw > 0.3; S.m.position.set(DAN.x + d * age * 1.3 + 0.08 * Math.sin(T * 4 + S.ph * 9), 0.3 + age * (0.35 + S.dy * 0.4) + 0.05 * Math.sin(T * 5 + S.ph * 7), DAN.z - age * 0.25); S.m.material.opacity = Math.min(1, aw * 1.5) * (1 - age / 2.4); });   /* 3. 蒲公英種子 */
+        millB.rotation.z = -W * 1.6;   /* 5. 大風車 */
+        wclouds.forEach(C => { C.c.position.x = ((C.x + W * 1.2 + 9) % 18 + 18) % 18 - 9; });
+        flags.forEach(F => { F.f.rotation.x = -(0.25 + 0.35 * Math.min(1, aw)) * Math.min(1, aw * 2) + 0.12 * aw * Math.sin(T * 9 + F.ph); F.f.rotation.y = -0.6 * Math.max(-1, Math.min(1, w0 * 2)); });   /* 6. 彩旗 */
+        wlines.forEach(L => { const x = (((W * 1.4 + L.ph * 12) % 12) + 12) % 12 - 6, edge = Math.min(1, (6 - Math.abs(x)) / 1.5); L.m.position.set(x, L.y + 0.1 * Math.sin(T * 2 + L.ph * 7), L.z); L.m.material.opacity = 0.8 * Math.min(1, Math.max(0, aw - 0.2) * 1.6) * edge; });   /* 7. 風線 */
+        leaves.forEach(L => { const sp = 1.6 * w, x = ((T * sp + L.ph * 1.7) % 6 + 6) % 6 - 3; L.m.visible = aw > 0.15; L.m.position.set(x, L.y + 0.1 * Math.sin(T * 5 + L.ph), L.z); L.m.rotation.set(T * 4 + L.ph, T * 3, L.ph); }); }
+    },
+  };
+})();
+
+// ---------- 樹到樹滑翔（12 秒）----------
+const GL = { A: -2.6, B: 2.6, plat: 1.6, hug: 1.1, landT: 8.15 };   /* 使用者 20:23：樹拉遠；21:18：樹屋平台 1.6、繩梯、起飛前準備、三段鏡頭 */
+const leafTexes = [0x7fc25e, 0xc9d35a, 0xe8b04a].map(c => makeTex(gg => { gg.translate(64, 64); gg.rotate(0.5); gg.beginPath(); gg.ellipse(0, 0, 46, 22, 0, 0, TAU); gg.fillStyle = '#' + c.toString(16).padStart(6, '0'); gg.fill(); gg.strokeStyle = 'rgba(60,90,30,0.6)'; gg.lineWidth = 4; gg.beginPath(); gg.moveTo(-40, 0); gg.lineTo(40, 0); gg.stroke(); }));
+function poseTGlide(p, t, T){
+  life(p, t, 0.4);
+  const xL = GL.A + 0.38 + 0.32, xB = GL.B - 0.25 - 0.3;   // 爬繩梯時站的位置（繩梯在樹的右邊）
+  if (T < 1.6){   /* 跑到繩梯下面 */
+    const u = span(T, 0.25, 1.6); p.ry = lerp(0, -HALF, ease(span(T, 0.1, 0.5))); p.x = lerp(0, xL, ease(u)); walkCycle(t * 9, bell(u) > 0 ? Math.min(1, bell(u) * 3) : 0, 0.3);
+  } else if (T < 3.6){   /* 爬繩梯 */
+    const u = span(T, 1.6, 3.6), ph = (T - 1.6) * 7.5; p.free = true; p.ry = -HALF; p.x = xL;
+    p.yAbs = GL.plat * (ease(u) - 0.035 * Math.sin(ph) * bell(u)); climbArms(Math.min(1, u * 6) * (1 - ease(span(T, 3.3, 3.6))), ph); climbLegs(bell(u), ph); spineLean(0.12 * bell(u));
+  } else if (T < 5.1){   /* 站上平台 → 看對面的樹、指過去 → 深吸一口氣 → 蹲低 */
+    p.free = true; p.yAbs = GL.plat; p.x = xL; p.ry = lerp(-HALF, 1.1, ease(span(T, 3.6, 4.0)));
+    const look = ease(span(T, 3.9, 4.2)); headTurn(0.35 * look * (1 - ease(span(T, 4.8, 5.1))));
+    const pt = ease(span(T, 4.0, 4.25)) * (1 - ease(span(T, 4.45, 4.65))); if (pt > 0){ rot('LeftArm', 'x', -0.95 * pt); rot('LeftArm', 'y', 0.35 * pt); }
+    const br = bell(span(T, 4.5, 4.9)); rot('Spine02', 'x', -0.1 * br); rot('Spine01', 'x', -0.06 * br); rot('Head', 'x', -0.1 * br); rot('LeftShoulder', 'z', 0.08 * br); rot('RightShoulder', 'z', -0.08 * br);   /* 深吸一口氣：挺胸、聳肩（不用整隻縮放：少年捲起來的尾巴在不等比縮放下會一格轉 19 度）*/
+    const c = ease(span(T, 4.85, 5.1)); squat(0.6 * c); spineLean(0.25 * c); spread(0.25 * c);
+  } else if (T < GL.landT){   /* 起跳、張開飛膜滑過去（約 4 公尺）*/
+    const u = span(T, 5.1, GL.landT), k = ease(span(T, 5.1, 5.45)) * (1 - ease(span(T, GL.landT - 0.4, GL.landT)));
+    p.free = true; p.x = lerp(xL, xB, u); p.yAbs = lerp(GL.plat, GL.hug, u) + 0.45 * Math.sin(Math.PI * u); p.ry = lerp(1.1, 0.9, ease(span(T, 5.1, 5.6))) + (HALF - 0.9) * ease(span(T, GL.landT - 0.5, GL.landT));
+    p.pitch = 0.5 * k; p.roll = 0.06 * Math.sin(T * 3) * k; spread(0.62 * k + 0.25 * (1 - ease(span(T, 5.1, 5.35)))); squat(0.6 * (1 - ease(span(T, 5.1, 5.3))));
+    TL.forEach((n, i) => { rot(n, 'x', -0.1 * k); rot(n, 'y', 0.22 * k * TW[i] * 3 * Math.sin((T - 5.1) * 4.2)); });   /* 尾巴當舵左右擺 */
+    earsBack(0.3 * k); p.happy = k * ease(span(u, 0.4, 0.55));   /* 前半段專心，過了一半開心起來 */
+    if (hitT(T, 5.15)) p.events.push('leafswirl');
+    for (const x of [5.5, 5.9, 6.3, 6.7, 7.1, 7.5]) if (hitT(T, x)) p.events.push('trail');
+  } else if (T < 9.6){   /* 抱住樹幹（樹冠抖、小鳥飛走、葉子掉）→ 回頭揮手「讚！」*/
+    p.free = true; p.x = xB; p.yAbs = GL.hug; p.ry = HALF;
+    const hug = ease(span(T, GL.landT - 0.1, GL.landT + 0.25)); hugArms(hug); tuck(0.45 * hug);
+    const look = ease(span(T, 8.4, 8.8)) * (1 - ease(span(T, 9.25, 9.6))); headTurn(-0.85 * look, 0.05 * look); p.happy = look;
+    const w = ease(span(T, 8.5, 8.85)) * (1 - ease(span(T, 9.15, 9.5))); if (w > 0){ rot('RightArm', 'x', 0.85 * w * hug); rot('RightArm', 'y', -0.45 * w * hug); rot('RightForeArm', 'x', 0.5 * w * hug); wave('Right', w, t); }
+    if (hitT(T, GL.landT + 0.02)) p.events.push('thud'); if (hitT(T, 8.75)) p.events.push('nice');
+  } else if (T < 10.2){   /* 順著樹幹滑下來 */
+    const u = ease(span(T, 9.6, 10.2)); p.free = true; p.x = xB; p.yAbs = GL.hug * (1 - u); p.ry = HALF; hugArms(1 - 0.3 * u); tuck(0.45 * (1 - u));
+  } else {   /* 轉身走回中間 */
+    p.x = lerp(xB, 0.15, ease(span(T, 10.4, 11.7))); p.ry = T < 10.6 ? lerp(HALF, -HALF + 0.3, ease(span(T, 10.2, 10.6))) : lerp(-HALF + 0.3, 0.1, ease(span(T, 11.5, 12.0)));
+    hugArms(0.7 * (1 - ease(span(T, 10.2, 10.5)))); walkCycle(t * 8, bell(span(T, 10.4, 11.7)), 0.25); p.happy = ease(span(T, 11.4, 11.9));
+  }
+  if (hitT(T, 4.2)) p.events.push('there2');
+  place(p);
+}
+// 三段鏡頭：爬樹中景 → 起飛到滑翔拉遠跟著走 → 抱樹「讚！」推近 → 走回來中景
+function glideCam(T){
+  if (T < 3.9) return { t: [GL.A + 0.9, 1.35, 0], d: 6.8, az: 0.12 };
+  if (T < GL.landT + 0.2) return { t: [0, 1.75, 0], d: 12.0, az: 0.05, follow: 0.45 };
+  if (T < 10.1) return { t: [GL.B - 0.8, 1.35, 0], d: 6.2, az: -0.1 };
+  return { t: [0.6, 1.1, 0], d: 8.0, az: 0.05, follow: 0.3 };
+}
+
+// ---------- 樹梢偵查（12 秒）----------
+// 跳上樹樁 → 晃頭讓護目鏡滑下來（鏡片閃光）→ 手不動：左看（只有雲和蝴蝶，搖頭）→ 右看（沒東西，歪頭）→ 回正
+// → 遠方「叮」發光，轉頭看到（眨兩下眼、耳朵尾巴翹起來「找到了！」）→ 轉身面向公園（過肩鏡頭，公園一樣一樣冒出來）
+// → 轉回來面向鏡頭、頭還看著公園、揮手 → 護目鏡推回額頭 → 跳下樹樁（使用者 21:39 選 1–13）
+const SC = { z: -0.75, h: 0.55, down: [3.3, 3.8], up: [9.8, 10.2], ding: 6.1, turn: [6.6, 7.1], back: [8.35, 8.85], ry: 0 };
+SC.ry = Math.atan2(2.9 - 0, (-7.1) - SC.z);   /* 面向公園的方向（公園在山坡上 x 2.9、z -7.1）*/
+// 跳上樹樁：拋物線起跳，經過樹樁邊緣時腳底已經高過樹樁（使用者 20:23：跳上去、不要穿過樹樁）
+function hopArc(u, y0, y1, peak){ return lerp(y0, y1, u) + peak * Math.sin(Math.PI * u); }
+function poseScout(p, t, T){
+  life(p, t, 0.4);
+  const turnU = ease(span(T, SC.turn[0], SC.turn[1])) * (1 - ease(span(T, SC.back[0], SC.back[1])));   /* 0＝面向鏡頭，1＝面向公園 */
+  if (T < 0.8){ p.ry = lerp(0, Math.PI, ease(span(T, 0, 0.6))); }
+  else if (T < 1.0){ p.ry = Math.PI; squat(0.5 * ease(span(T, 0.8, 1.0))); }   /* 蹲低準備跳 */
+  else if (T < 1.7){ const u = span(T, 1.0, 1.7); p.free = true; p.ry = Math.PI; p.z = lerp(0, SC.z, u); p.yAbs = hopArc(u, 0, SC.h, 0.55); tuck(0.8 * bell(u)); squat(0.5 * (1 - ease(span(T, 1.0, 1.15)))); spineLean(0.15 * bell(u)); }
+  else if (T < 10.6){ p.free = true; p.z = SC.z; p.yAbs = SC.h; p.ry = lerp(Math.PI, TAU, ease(span(T, 2.0, 2.6))) + SC.ry * turnU; squat(0.45 * bell(span(T, 1.7, 2.1))); }
+  else if (T < 11.3){ const u = span(T, 10.6, 11.3); p.free = true; p.ry = TAU; p.z = lerp(SC.z, 0, u); p.yAbs = hopArc(u, SC.h, 0, 0.4); tuck(0.7 * bell(u)); }
+  else { p.ry = TAU; squat(0.4 * bell(span(T, 11.3, 11.8))); }
+  /* 晃頭：護目鏡滑下來 */
+  const shake = bell(span(T, 2.9, 3.9)); if (shake > 0) headTurn(0.32 * shake * Math.sin((T - 2.9) * TAU * 3));
+  /* 7. 看的過程（面向鏡頭時：headTurn 正值＝看畫面右邊，用鼻子位置量過）*/
+  const left = ease(span(T, 4.2, 4.6)) * (1 - ease(span(T, 5.05, 5.35)));
+  const no = bell(span(T, 4.65, 5.05)) * Math.sin((T - 4.65) * TAU * 2.5);   /* 左邊只有雲，輕輕搖頭 */
+  const right = ease(span(T, 5.4, 5.75)) * (1 - ease(span(T, 5.85, 6.05)));
+  const tilt = bell(span(T, 5.55, 6.0));   /* 右邊沒東西，歪頭 */
+  const toPark = ease(span(T, 6.15, 6.45)) * (1 - ease(span(T, 10.9, 11.5)));
+  const headPark = 0.6 * toPark * (1 - turnU);   /* 身體轉向公園時，頭轉回正前方 */
+  headTurn(-0.55 * left + 0.12 * no + 0.5 * right + headPark, 0.04 * (left + right + toPark * (1 - turnU)));
+  rot('Head', 'z', 0.2 * tilt); rot('Spine02', 'y', 0.08 * (headPark - left)); spineLean(0.08 * Math.max(left, right, toPark * (1 - turnU)));
+  /* 8. 發現公園：頭往後一縮、眨兩下眼、耳朵翹起來、尾巴往上翹（只抬、不轉）*/
+  const sur = bell(span(T, 6.15, 6.75)); rot('neck', 'x', -0.08 * sur); rot('Head', 'x', -0.06 * sur);
+  p.lid = Math.max(p.lid, bell(span(T, 6.2, 6.34)), bell(span(T, 6.38, 6.52)));
+  const perk = ease(span(T, 6.3, 6.6)) * (1 - ease(span(T, 9.3, 9.8))); earsBack(-0.22 * perk); TL.forEach((n, i) => rot(n, 'x', -0.07 * perk * (1 - i * 0.12)));
+  p.happy = Math.max(p.happy, ease(span(T, 6.55, 6.9)) * (1 - ease(span(T, 10.4, 10.8))));
+  /* 5. 公園：6.1「叮」發光，轉身後一樣一樣冒出來，跳下樹樁時收掉 */
+  p.parkOut = 1 - ease(span(T, 11.4, 11.9)); p.park = ease(span(T, SC.ding, SC.ding + 0.3)) * p.parkOut; p.parkPop = T - 6.95;
+  /* 揮手（面向鏡頭、頭還看著公園）*/
+  const w = ease(span(T, 8.75, 9.05)) * (1 - ease(span(T, 9.3, 9.6))); if (w > 0){ wave('Left', w, t); if (p.yAbs != null) p.yAbs += 0.05 * w * Math.abs(Math.sin((T - 8.75) * 6)); }
+  /* 往上晃：護目鏡推回額頭（臉還是朝著公園）*/
+  const flick = bell(span(T, 9.6, 10.4)); rot('neck', 'x', -0.14 * flick); rot('Head', 'x', -0.24 * flick);
+  p.gogK = T < SC.down[0] ? 0 : T < SC.down[1] ? span(T, SC.down[0], SC.down[1]) ** 2 : T < SC.up[0] ? 1 + 0.07 * Math.exp(-(T - SC.down[1]) * 7) * Math.sin((T - SC.down[1]) * 26) : 1 - ease(span(T, SC.up[0], SC.up[1]));
+  /* 9. 鏡片：戴上時閃一道光；看向公園時映出公園的小光點 */
+  p.lensFlash = bell(span(T, 3.75, 4.15)); p.lensRefl = ease(span(T, 6.2, 6.5)) * (1 - ease(span(T, 9.75, 9.95)));
+  earsBack(0.15 * Math.max(w, flick));
+  /* 12. 風：尾巴毛小幅度飄 */
+  TL.forEach((n, i) => rot(n, 'z', 0.03 * TW[i] * 3 * Math.sin(t * 2.2 - i * 0.4)));
+  if (hitT(T, 1.0)) p.events.push('hopgrass'); if (hitT(T, 1.7)) p.events.push('stumpland'); if (hitT(T, 3.85)) p.events.push('dong');
+  if (hitT(T, 5.65)) p.events.push('look'); if (hitT(T, SC.ding)) p.events.push('ding'); if (hitT(T, 6.5)) p.events.push('found'); if (hitT(T, 10.2)) p.events.push('whoosh'); if (hitT(T, 10.65)) p.events.push('hopgrass');
+  place(p);
+}
+// 13. 四段鏡頭：跳上樹樁中景 → 戴護目鏡推近臉 → 轉身找公園時從肩膀後面看出去 → 揮手、推回護目鏡時拉回中景
+function scoutCam(T){
+  if (T < 2.5) return { t: [0.45, 1.15, -0.5], d: 7.0, az: 0.1 };
+  if (T < 4.1) return { t: [0, 1.5, SC.z], d: 3.9, az: 0.06 };
+  if (T < SC.turn[0] + 0.1) return { t: [0.9, 1.35, -1.2], d: 6.6, az: 0.1 };
+  if (T < SC.back[0] + 0.1) return { t: [1.9, 1.75, -4.5], d: 8.3, az: -0.28 };   /* 相機在他右肩後上方約 4 公尺，頭在畫面左邊、公園在右邊 */
+  return { t: [0.45, 1.15, -0.5], d: 7.0, az: 0.1 };
+}
+
+// ---------- 尾巴風向標（12 秒）----------
+// 聞聞空氣（耳朵像雷達）→ 舉手測風 → 風往右、往左、再往右（轉向前小旋風、被推一步站穩）→ 最大一陣風：飛膜鼓起、腳差點離地
+// → 指「風往那邊！」→ 護目鏡晃下來「出發！」→ 順風飛出畫面 → 從左邊滑回來，小跑兩步煞車 → 護目鏡推回、尾巴晃回原位（使用者 23:25 選 1–14）
+function windAt(T){ return ease(span(T, 1.6, 2.0)) * (1 - ease(span(T, 3.2, 3.6))) - ease(span(T, 3.6, 4.0)) * (1 - ease(span(T, 4.9, 5.3))) + ease(span(T, 5.3, 5.8)) * (1 - 0.3 * ease(span(T, 6.8, 7.3))) * (1 - ease(span(T, 11.0, 11.6))); }
+const WD = { turns: [[3.75, -1], [5.45, 1]], gust: [5.95, 6.75], gog: [7.75, 8.15], ret: 11.15 };
+function poseWind(p, t, T){
+  life(p, t, 0.5);
+  const w = windAt(T); p.wind = w;
+  /* 9. 聞聞空氣：抬下巴、鼻子動一動、耳朵左右轉 */
+  const sn = bell(span(T, 0.15, 1.45)); headTurn(0.22 * sn * Math.sin((T - 0.15) * 4.2), -0.16 * sn); rot('Head', 'x', 0.025 * sn * Math.sin(t * 26)); ears(0.4 * sn * Math.sin((T - 0.15) * 6.5));
+  /* 舉手測風（往前上方，手肘彎；不往旁邊平舉）*/
+  const test = ease(span(T, 1.35, 1.75)) * (1 - ease(span(T, 2.75, 3.1))); if (test > 0){ rot('RightArm', 'x', -1.1 * test); rot('RightArm', 'z', -0.3 * test); rot('RightForeArm', 'x', -0.75 * test); headTurn(-0.25 * test, -0.15 * test); }
+  /* 尾巴跟著風擺（風往 +x 吹，尾巴就擺到 +x）、耳朵被吹、身體微微被推 */
+  const fly = T >= 8.4, keep = 1 - ease(span(T, 8.4, 9.0));   /* 起飛時尾巴慢慢放開風向（不跳格）*/
+  TL.forEach((n, i) => rot(n, 'y', keep * (-w * 1.25 * TW[i] + 0.08 * Math.sin(t * 9 - i) * Math.abs(w))));
+  rot('EarL', 'z', -0.15 * w); rot('EarR', 'z', -0.15 * w); p.roll = -0.03 * w * keep;
+  /* 10. 風突然轉向：身體被推得晃一下，往風吹去的那邊踩一步站穩 */
+  let stepX = 0; for (const [Tr, d] of WD.turns){ const k = bell(span(T, Tr - 0.05, Tr + 0.55)); p.roll += -0.09 * d * k; stepX += 0.11 * d * ease(span(T, Tr + 0.05, Tr + 0.4));
+    const lb = bell(span(T, Tr + 0.02, Tr + 0.42)), sd = d > 0 ? 'Left' : 'Right'; rot(sd + 'UpLeg', 'x', -0.35 * lb); rot(sd + 'Leg', 'x', 0.55 * lb); earsBack(0.25 * k); }
+  p.x = stepX * (1 - ease(span(T, 8.2, 8.5)));
+  const surprise = bell(span(T, 3.5, 4.3)); headTurn(-0.35 * surprise);   /* 風轉向時嚇一跳往回看 */
+  /* 11. 最大的一陣風：飛膜鼓起（手只往前上方微開）、腳差點離地彈一下，嚇一跳再開心 */
+  const g = bell(span(T, WD.gust[0], WD.gust[1])); p.gust = g; if (g > 0){ wings(0.3 * g, 0.04 * g * Math.sin(t * 14)); earsBack(0.3 * g); p.hop = 0.09 * bell(span(T, 6.15, 6.6)); rot('neck', 'x', -0.06 * bell(span(T, 6.1, 6.45))); }
+  p.happy = Math.max(p.happy, ease(span(T, 6.45, 6.7)) * (1 - ease(span(T, 6.8, 7.0))));
+  /* 風停在一個方向：指向那邊 */
+  const point = ease(span(T, 6.9, 7.25)) * (1 - ease(span(T, 7.5, 7.75))); if (point > 0){ rot('LeftArm', 'x', -0.95 * point); rot('LeftArm', 'y', 0.35 * point); rot('LeftArm', 'z', 0.1 * point); headTurn(0.55 * point); p.happy = Math.max(p.happy, point); }
+  /* 12. 起飛前：晃頭讓護目鏡滑下來戴好「出發！」*/
+  const sh = bell(span(T, 7.7, 8.2)); if (sh > 0) headTurn(0.25 * sh * Math.sin((T - 7.7) * TAU * 3));
+  p.gogK = T < WD.gog[0] ? 0 : T < WD.gog[1] ? span(T, WD.gog[0], WD.gog[1]) ** 2 : T < 11.55 ? 1 + 0.06 * Math.exp(-(T - WD.gog[1]) * 7) * Math.sin((T - WD.gog[1]) * 26) : 1 - ease(span(T, 11.55, 11.9));
+  const flick = bell(span(T, 11.45, 11.95)); rot('neck', 'x', -0.1 * flick); rot('Head', 'x', -0.18 * flick);
+  /* 順風飛離畫面（使用者 20:23）：蹲 → 起跳 → 飛膜撐開被風帶走 → 風繞一圈把他從另一邊送回來 */
+  squat(0.6 * ease(span(T, 8.25, 8.55)) * (1 - ease(span(T, 8.55, 8.7))));   /* 蹲低準備起飛（在 fly 判斷外面算，才不會一開始就跳到一半）*/
+  if (fly){
+    if (T >= 8.55 && T < 10.3){ const u = span(T, 8.55, 10.3), k = ease(span(T, 8.55, 8.9)); p.free = true; p.x = 7.5 * u * u; p.yAbs = 1.8 * Math.sin(Math.PI * 0.5 * Math.min(1, u * 1.6)); p.ry = lerp(0, 1.2, ease(span(T, 8.55, 9.0)));
+      p.pitch = 0.45 * k; spread(0.62 * k); TL.forEach(n => rot(n, 'x', -0.1 * k)); p.happy = 1; earsBack(0.3 * k); }
+    else if (T >= 10.3 && T < WD.ret){ const u = span(T, 10.3, WD.ret), k = 1 - ease(span(T, WD.ret - 0.3, WD.ret)); p.free = true; p.x = lerp(-6.5, -0.75, ease(u)); p.yAbs = 1.4 * (1 - ease(u)); p.ry = 1.2;
+      p.pitch = 0.4 * k; spread(0.62 * k); TL.forEach(n => rot(n, 'x', -0.1 * k)); p.happy = 1; earsBack(0.3 * k); tuck(0.25 * ease(span(T, WD.ret - 0.3, WD.ret))); }
+    else if (T >= WD.ret){ /* 13. 落地小跑兩步煞車，揚起草屑；尾巴輕輕晃回原位 */
+      const u = span(T, WD.ret, 11.85); p.x = lerp(-0.75, 0, 1 - (1 - u) * (1 - u)); p.ry = lerp(1.2, 0, ease(span(T, 11.35, 11.9)));
+      walkCycle((T - WD.ret) * 13, (1 - ease(u)) * Math.min(1, u * 8), 0.3); tuck(0.25 * (1 - ease(span(T, WD.ret, WD.ret + 0.15)))); spineLean(-0.12 * bell(span(T, 11.45, 11.9))); p.happy = 1;
+      const wob = bell(span(T, 11.5, 12)); TL.forEach((n, i) => rot(n, 'y', 0.12 * wob * TW[i] * 3 * Math.sin((T - 11.5) * 14))); }
+  }
+  if (hitT(T, 0.55)) p.events.push('sniff'); if (hitT(T, 1.5)) p.events.push('look');
+  for (const [Tr] of WD.turns) if (hitT(T, Tr - 0.3)) p.events.push('whirl');
+  if (hitT(T, 6.2)) p.events.push('wow'); if (hitT(T, 7.05)) p.events.push('there'); if (hitT(T, 8.15)) p.events.push('go'); if (hitT(T, 8.7)) p.events.push('whoosh'); if (hitT(T, WD.ret)) p.events.push('hopgrass'); if (hitT(T, WD.ret)) p.events.push('land');
+  place(p);
+}
+// 14. 四段鏡頭：聞空氣推近臉 → 風轉來轉去中景（看得到草浪、風車）→ 起飛拉遠跟著飛 → 回來落地中景
+function windCam(T){
+  if (T < 1.4) return { t: [0, 1.2, 0], d: 4.3, az: 0.1 };
+  if (T < 8.5) return { t: [0.3, 1.1, 0], d: 9.0, az: 0.08 };
+  if (T < 10.3) return { t: [0.6, 1.4, 0], d: 12.5, az: 0.05, follow: 0.5 };
+  return { t: [0, 1.1, 0], d: 8.5, az: 0.08, follow: 0.3 };
+}
+const CAMF = { glide: glideCam, scout: scoutCam, wind: windCam };   /* 少年才藝裡會換鏡頭的動作 */
+
+// =====================================================================================================
+// 成年的三個才藝（2026-11-28 使用者 23:50 開始做；11/29 00:59 使用者：手持東西都會干涉 → 修干涉＋三個才藝各 10 項細節全選）
+//   畫公園地圖 draw、夜空大滑翔 night、插旗開拓 flag
+// 干涉的做法：手上的東西「位置由才藝決定」，手用 holdOn() 去握：手的目標放在東西旁邊，
+//   每格量手的皮膚到東西的距離，太近就往外推（不會穿進手掌）。逐格干涉測試工具 gen/collide.py。
+// =====================================================================================================
+const _hv = V3(), _hw = V3();
+const LIMBV = {};
+function limbVerts(bone){ if (LIMBV[bone]) return LIMBV[bone]; const G = skinned.geometry, J = G.attributes.skinIndex, W = G.attributes.skinWeight, bi = skinned.skeleton.bones.indexOf(bones[bone]), out = [];
+  for (let k = 0; k < J.count; k++){ let w = 0; for (let c = 0; c < 4; c++) if (J.getComponent(k, c) === bi) w += W.getComponent(k, c); if (w > 0.3) out.push(k); } return LIMBV[bone] = out; }
+function vertsCenter(idx, out){ out.set(0, 0, 0); for (const i of idx){ skinned.getVertexPosition(i, _hv); skinned.localToWorld(_hv); out.add(_hv); } return out.multiplyScalar(1 / Math.max(1, idx.length)); }
+// 握住一根桿子（P＝握的位置、A＝桿子方向、S＝手在桿子哪一側、r＝桿子半徑）：手掌皮膚貼著桿子、不穿進去
+function holdOn(sd, P, A, S, r, k, pole, len){
+  if (k <= 0.001) return; if (!armLen) measureArms();
+  const Ab = bones[sd + 'Arm'], Fb = bones[sd + 'ForeArm'], q0 = Ab.quaternion.clone(), q1 = Fb.quaternion.clone(), hv = limbVerts(sd + 'Hand'), fv = limbVerts(sd + 'ForeArm');
+  let R = r + 0.06; const hc = V3(), ho = V3();
+  for (let it = 0; it < 5; it++){
+    Ab.quaternion.copy(q0); Fb.quaternion.copy(q1); Ab.updateMatrixWorld(true);
+    vertsCenter(hv, hc); bones[sd + 'Hand'].getWorldPosition(ho);
+    ikArm(sd, P.clone().addScaledVector(S, R).sub(hc.sub(ho)), pole, it === 4 ? k : 1);   /* 先用「完全握住」的姿勢算距離，最後一次才照權重混合（權重小的時候結果也連續）*/
+    if (it === 4) break;
+    let dmin = 9; const L2 = len || 0.2; for (const list of [hv, fv]) for (const i of list){ skinned.getVertexPosition(i, _hv); skinned.localToWorld(_hv); _hw.subVectors(_hv, P); const al = Math.max(-L2, Math.min(L2, _hw.dot(A))); dmin = Math.min(dmin, _hw.addScaledVector(A, -al).length()); }   /* 手掌和前臂到「桿子那一段」的距離（連續，不會跳）*/
+    const want = r + 0.012; if (window.__HOLDDBG) window.__HOLDDBG.push([sd, it, +R.toFixed(3), +dmin.toFixed(3), +bones[sd + 'Hand'].getWorldPosition(V3()).distanceTo(bones[sd + 'Arm'].getWorldPosition(V3())).toFixed(3)]); R = Math.min(r + 0.15, Math.max(r + 0.02, R + 0.8 * (want - dmin)));   /* 固定次數、慢慢修正（每格結果連續，不跳格）；手搆不到時不要一直往外推 */
+  }
+}
+// 貼掌心握住（2026-11-29 使用者：筆、旗桿要在手的內側＝手心那邊）：
+// 手骨頭自己的座標裡，手心朝 Left +x、Right −x（idle 手垂下時手心朝身體；實測 handgeo.py）。
+// 做法：手臂 IK → 轉手腕讓手心對著桿子、手指和桿子垂直 → 量「手心前 r 的那一點」在哪 → 把手腕目標補過去，重複幾次。
+// 回傳手心握點（世界座標），東西再照這一點擺（東西跟著手，不會跑到手背那邊）。
+const PALM = {};
+function palmOf(sd){ if (PALM[sd]) return PALM[sd]; const hb = bones[sd + 'Hand'], s = sd === 'Left' ? 1 : -1, v = V3(), pts = []; model.updateMatrixWorld(true);
+  for (const i of limbVerts(sd + 'Hand')){ skinned.getVertexPosition(i, v); skinned.localToWorld(v); hb.worldToLocal(v); pts.push(v.clone()); }
+  const ys = pts.map(q => q.y).sort((a, b) => a - b), y0 = ys[Math.floor(ys.length * 0.2)], y1 = ys[Math.floor(ys.length * 0.8)], ym = (y0 + y1) / 2;
+  const mid = pts.filter(q => Math.abs(q.y - ym) < (y1 - y0) * 0.3), xs = mid.map(q => s * q.x).sort((a, b) => a - b), zs = mid.map(q => q.z).sort((a, b) => a - b);
+  return PALM[sd] = { s, y: ym, z: zs[zs.length >> 1], surf: xs[Math.floor(xs.length * 0.85)], sc: hb.getWorldScale(V3()).x }; }
+const _wq = new THREE.Quaternion(), _wq2 = new THREE.Quaternion(), _wpq = new THREE.Quaternion();
+function limitQ(q, maxA){ const a = 2 * Math.acos(Math.min(1, Math.abs(q.w))); if (a > maxA) q.slerpQuaternions(new THREE.Quaternion(), q, maxA / a); return q; }
+function orientPalm(sd, P, A, face){
+  const Hb = bones[sd + 'Hand'], pm = palmOf(sd); Hb.updateWorldMatrix(true, false); const hq = Hb.getWorldQuaternion(new THREE.Quaternion());
+  const n = V3(pm.s, 0, 0).applyQuaternion(hq), ws = P.clone().sub(wpos(sd + 'Arm', V3())); ws.addScaledVector(A, -ws.dot(A)); if (ws.lengthSq() > 1e-8) ws.normalize(); const want = face ? face.clone() : n.clone().addScaledVector(A, -n.dot(A)).addScaledVector(ws, 0.8); if (!face) want.addScaledVector(A, -want.dot(A));   /* face：手心固定朝某方向（例如蓋章時手心朝下）*/   /* 手心要和桿子垂直（桿子貼著手心，不是順著手心穿過），轉最少的角度，再往「從肩膀看過去桿子」那邊偏 */   /* 手心朝「從肩膀看過去桿子的方向」（穩定；用手心中心算會在快握到時左右翻）*/
+  if (want.lengthSq() < 1e-8) return; want.normalize();
+  const f0 = V3(0, 1, 0).applyQuaternion(hq), wp = want.clone().addScaledVector(f0, -want.dot(f0)), np = n.clone().addScaledVector(f0, -n.dot(f0));
+  _wq.identity(); if (wp.lengthSq() > 1e-6 && np.lengthSq() > 1e-6){ wp.normalize(); np.normalize(); const ang = Math.max(-1.7, Math.min(1.7, Math.atan2(V3().crossVectors(np, wp).dot(f0), np.dot(wp)))); _wq.setFromAxisAngle(f0, ang); }   /* 先繞著手的長軸翻（像轉手腕翻掌），角度有正負號、不會亂跳 */
+  const n1 = n.clone().applyQuaternion(_wq); limitQ(_wq2.setFromUnitVectors(n1, want), 0.7); _wq.premultiply(_wq2);   /* 再彎一點讓手心正對桿子 */
+  Hb.parent.updateWorldMatrix(true, false); Hb.parent.getWorldQuaternion(_wpq); Hb.quaternion.copy(_wpq.clone().invert().multiply(_wq).multiply(hq)).normalize(); Hb.updateMatrixWorld(true);
+}
+function palmGrip(sd, P, A, r, k, pole, face){
+  if (k <= 0.001) return null; if (!armLen) measureArms();
+  const Ab = bones[sd + 'Arm'], Fb = bones[sd + 'ForeArm'], Hb = bones[sd + 'Hand'], q0 = Ab.quaternion.clone(), q1 = Fb.quaternion.clone(), q2 = Hb.quaternion.clone(), pm = palmOf(sd);
+  const gl = V3(pm.s * (pm.surf + r / pm.sc), pm.y, pm.z), X = P.clone(), G = V3();
+  for (let it = 0; it < 14; it++){   /* 固定次數（每格結果連續）*/
+    Ab.quaternion.copy(q0); Fb.quaternion.copy(q1); Hb.quaternion.copy(q2); Ab.updateMatrixWorld(true);
+    ikArm(sd, X, pole, 1); orientPalm(sd, P, A, face);
+    G.copy(gl); Hb.localToWorld(G); X.addScaledVector(P.clone().sub(G), 0.45); const SH = wpos(sd + 'Arm', V3()), xs = X.clone().sub(SH), xl = xs.length(), xm = armLen[sd][0] + armLen[sd][1] - 0.012; if (xl > xm) X.copy(SH).addScaledVector(xs, xm / xl); else if (xl < 0.37) X.copy(SH).addScaledVector(xs, 0.37 / Math.max(xl, 1e-4));   /* 搆不到、太近（手肘折到底）時手腕目標停在範圍邊上（不會來回跳）*/
+  }
+  if (k < 0.999){ const a1 = Ab.quaternion.clone(), f1 = Fb.quaternion.clone(), h1 = Hb.quaternion.clone(); Ab.quaternion.slerpQuaternions(q0, a1, k); Fb.quaternion.slerpQuaternions(q1, f1, k); Hb.quaternion.slerpQuaternions(q2, h1, k); Ab.updateMatrixWorld(true); }
+  const out = Hb.localToWorld(gl.clone()); return out;
+}
+// 手先就位，再讓東西「讓開」：量東西到手掌、前臂皮膚的距離，太近就把東西往外移（pivot＝true：繞著一端轉，那一端不動，例如筆尖、插在地上的旗桿底）
+const LIMBT = {};
+function limbTris(bone){ if (LIMBT[bone]) return LIMBT[bone]; const set = new Set(limbVerts(bone)), I = skinned.geometry.index.array, out = []; for (let t = 0; t < I.length; t += 3) if (set.has(I[t]) || set.has(I[t + 1]) || set.has(I[t + 2])) out.push(I[t], I[t + 1], I[t + 2]); return LIMBT[bone] = out; }
+const _tri = new THREE.Triangle(), _tq = V3(), _tn = V3();
+function yieldSeg(P0, A, L, r, bonesList, pivot){
+  const tris = [], vp = new Map(), get = i => { let v = vp.get(i); if (!v){ v = V3(); skinned.getVertexPosition(i, v); skinned.localToWorld(v); vp.set(i, v); } return v; };
+  for (const b of bonesList){ const T = limbTris(b); for (let k = 0; k < T.length; k += 3) tris.push(get(T[k]), get(T[k + 1]), get(T[k + 2])); }
+  const S = V3(), d = V3();
+  for (let it = 0; it < 6; it++){
+    let worst = 0, wdir = null, wt = 0; const m = Math.ceil(L / 0.015);
+    for (let j = 0; j <= m; j++){ const tt = j / m * L; S.copy(P0).addScaledVector(A, tt);
+      let bd = 1e9, inside = false; const n = V3();
+      for (let k = 0; k < tris.length; k += 3){ _tri.set(tris[k], tris[k + 1], tris[k + 2]); _tri.closestPointToPoint(S, _tq); const dd = _tq.distanceToSquared(S); if (dd < bd){ bd = dd; _tri.getNormal(_tn); inside = d.subVectors(S, _tq).dot(_tn) < 0; n.copy(_tn); } }
+      const dist = Math.sqrt(bd), pen = inside && dist < 0.03 ? dist + r + 0.008 : r + 0.008 - dist;   /* 薄的飛膜、尾巴毛背面不算在裡面 */   /* 東西表面離皮膚至少 8 毫米 */
+      if (pen > worst){ worst = pen; wdir = n.clone().addScaledVector(A, -n.dot(A)); wt = tt; } }
+    if (worst < 0.002 || !wdir || wdir.lengthSq() < 1e-8) break; wdir.normalize();
+    if (pivot) A.addScaledVector(wdir, (worst + 0.003) / Math.max(wt, 0.06)).normalize(); else P0.addScaledVector(wdir, worst + 0.003);
+  }
+}
+const armBones = sd => [sd + 'Hand', sd + 'ForeArm'];
+// 腳的 IK（和手一樣兩節：大腿、小腿）
+let legLen = null;
+function ikLeg(sd, X, pole, k = 1){
+  if (k <= 0.001) return; const A = bones[sd + 'UpLeg'], F = bones[sd + 'Leg'], Hd = bones[sd + 'Foot'];
+  model.updateMatrixWorld(true);
+  if (!legLen){ legLen = {}; for (const s2 of sides) legLen[s2] = [wpos(s2 + 'UpLeg', V3()).distanceTo(wpos(s2 + 'Leg', V3())), wpos(s2 + 'Leg', V3()).distanceTo(wpos(s2 + 'Foot', V3()))]; }
+  const l = legLen[sd], S = A.getWorldPosition(V3()); let d = X.distanceTo(S); d = Math.max(Math.abs(l[0] - l[1]) + 0.05, Math.min(l[0] + l[1] - 0.01, d));
+  const dir = X.clone().sub(S).normalize(), a = (l[0] * l[0] - l[1] * l[1] + d * d) / (2 * d), h = Math.sqrt(Math.max(0, l[0] * l[0] - a * a));
+  const perp = pole.clone().sub(dir.clone().multiplyScalar(pole.dot(dir))).normalize(), E = S.clone().addScaledVector(dir, a).addScaledVector(perp, h);
+  const qa = A.quaternion.clone(), qf = F.quaternion.clone();
+  aimBone(A, F.getWorldPosition(V3()).sub(S).normalize(), E.clone().sub(S).normalize());
+  F.updateWorldMatrix(true, false); const Ec = F.getWorldPosition(V3()); aimBone(F, Hd.getWorldPosition(V3()).sub(Ec).normalize(), X.clone().sub(Ec).normalize());
+  if (k < 0.999){ const a1 = A.quaternion.clone(), f1 = F.quaternion.clone(); A.quaternion.slerpQuaternions(qa, a1, k); F.quaternion.slerpQuaternions(qf, f1, k); }
+  A.updateMatrixWorld(true);
+}
+// 站在高處（平台）：腳底最低點不低於 top
+function liftTo(top){ const lo = skinLow(); if (lo < top){ rig.position.y += top - lo; rig.updateMatrixWorld(true); } }
+// 歡呼：兩手到頭的前上方（IK，手肘往外；成年靜止時手往兩邊，直接轉骨頭會遮到臉）
+function cheerIK(k){ if (k <= 0.001) return; if (!armLen) measureArms(); for (const sd of sides){ const s = sd === 'Left' ? 1 : -1; ikArm(sd, rig.localToWorld(V3(s * 0.34, 1.78, 0.2)), elbowPole(sd, -0.4, 0.9, 0.1), k); } }
+const fwdOf = () => V3(0, 0, 1).applyQuaternion(rig.quaternion);
+
+const AP = (() => {
+  const g = new THREE.Group(); scene.add(g);
+  const COLS = { draw: [], night: [], flag: [] };
+  const visible = o => { for (let q = o; q; q = q.parent) if (!q.visible) return false; return true; };
+  const segOf = (obj, a, b, r, name) => () => visible(obj) ? ({ kind: 'seg', a: obj.localToWorld(V3(...a)), b: obj.localToWorld(V3(...b)), r, name }) : null;
+  const boxOf = (obj, c, half, name) => () => { if (!visible(obj)) return null; obj.updateWorldMatrix(true, false); return { kind: 'box', m: obj.matrixWorld.clone().multiply(new THREE.Matrix4().makeTranslation(...c)), half, name }; };
+  const glowMap = makeTex(gg => { const r = gg.createRadialGradient(64, 64, 2, 64, 64, 62); r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.3, 'rgba(255,250,220,0.6)'); r.addColorStop(1, 'rgba(255,240,200,0)'); gg.fillStyle = r; gg.fillRect(0, 0, 128, 128); });
+  const glowSprite = (col, s) => { const m = new THREE.Sprite(new THREE.SpriteMaterial({map: glowMap, color: col, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending})); m.scale.setScalar(s); return m; };
+  const woodTex = makeTex(gg => { gg.fillStyle = '#b5773f'; gg.fillRect(0, 0, 128, 128); for (let i = 0; i < 22; i++){ gg.strokeStyle = i % 3 ? 'rgba(110,65,30,0.35)' : 'rgba(220,170,110,0.3)'; gg.lineWidth = 1 + (i % 3); const y = (i * 23) % 128; gg.beginPath(); gg.moveTo(0, y); gg.bezierCurveTo(40, y + 5, 80, y - 5, 128, y + 2); gg.stroke(); } gg.strokeStyle = 'rgba(90,55,25,0.5)'; gg.lineWidth = 2; for (let x = 32; x < 128; x += 32){ gg.beginPath(); gg.moveTo(x, 0); gg.lineTo(x, 128); gg.stroke(); } });
+  woodTex.wrapS = woodTex.wrapT = THREE.RepeatWrapping;
+  const woodT = new THREE.MeshStandardMaterial({map: woodTex, roughness: 0.85});
+  const woodD = mat(0x8a5a30, {roughness: 0.9}), stoneM = mat(0xa9a49a, {roughness: 0.9});
+  const starTex2 = makeTex(gg => { gg.translate(64, 64); gg.fillStyle = '#fff6c8'; gg.beginPath(); for (let i = 0; i < 10; i++){ const a = i / 10 * TAU - HALF, r = i % 2 ? 22 : 58; gg.lineTo(Math.cos(a) * r, Math.sin(a) * r); } gg.fill(); });
+  function miniBird(par, col){ const b = new THREE.Group(); par.add(b); const bm = mat(col); mesh(b, SPH, bm, [0, 0, 0], [0.06, 0.05, 0.08]); mesh(b, SPH, mat(0xf6c445), [0, 0.01, 0.08], [0.02, 0.015, 0.03]);
+    const wl = mesh(b, SPH, bm, [0.06, 0.01, 0], [0.07, 0.01, 0.04]), wr = mesh(b, SPH, bm, [-0.06, 0.01, 0], [0.07, 0.01, 0.04]); return {b, wl, wr}; }
+  function butterfly(par, col){ const b = new THREE.Group(); par.add(b); const wm = new THREE.MeshStandardMaterial({color: col, side: THREE.DoubleSide, roughness: 0.6});
+    mesh(b, SPH, mat(0x3a2a20), [0, 0, 0], [0.01, 0.01, 0.04]); const w = [1, -1].map(sd => { const p = new THREE.Group(); b.add(p); const w1 = new THREE.Mesh(new THREE.CircleGeometry(0.04, 12), wm); w1.position.set(sd * 0.036, 0, 0); w1.rotation.x = -HALF; p.add(w1); return {p, sd}; }); return {b, w}; }
+  const flap = (B, T, rest) => { const fa = rest ? 0.25 + 0.3 * (0.5 + 0.5 * Math.sin(T * 3)) : 0.2 + 0.9 * (0.5 + 0.5 * Math.sin(T * 30)); B.w.forEach(W => { W.p.rotation.z = -W.sd * fa; }); };
+
+  // =============================== 畫公園地圖 ===============================
+  const drawG = new THREE.Group(); g.add(drawG);
+  // 地圖桌：桌面往鏡頭斜 20 度；他站在桌子後面、身體不碰桌邊（彎腰，不是用肚子頂）
+  const BC = V3(0.0, 0.7, 0.33), TILT = 0.35, BW = 0.62, BH = 0.42;   /* 小一點、近一點：整條路線手都搆得到 */
+  const BR = V3(1, 0, 0), BN = V3(0, Math.cos(TILT), Math.sin(TILT)), BV = V3(0, Math.sin(TILT), -Math.cos(TILT));
+  const board = new THREE.Group(); board.position.copy(BC); board.rotation.x = -(HALF - TILT); drawG.add(board);
+  mesh(board, new THREE.BoxGeometry(1, 1, 1), woodT, [0, 0, -0.025], [BW + 0.1, BH + 0.1, 0.04]);
+  COLS.draw.push(boxOf(board, [0, 0, -0.025], [(BW + 0.1) / 2, (BH + 0.1) / 2, 0.02], '地圖桌'));
+  [[-0.31, -0.23], [0.31, -0.23], [-0.31, 0.23], [0.31, 0.23]].forEach(([x, y]) => { const w = board.localToWorld(V3(x, y, -0.04)); mesh(drawG, CYL, woodT, [w.x, w.y / 2, w.z], [0.03, w.y, 0.03]); });
+  const trayW = board.localToWorld(V3(0, -BH / 2 - 0.05, 0.0));
+  mesh(drawG, new THREE.BoxGeometry(1, 1, 1), woodT, [trayW.x, trayW.y, trayW.z + 0.02], [BW + 0.1, 0.03, 0.08]);
+  [[0xe8584a, -0.3], [0x3d82cc, -0.22], [0x2b7a4b, -0.14]].forEach(([c, x]) => { const k = mesh(drawG, CYL, mat(c), [x, trayW.y + 0.03, trayW.z + 0.03], [0.012, 0.11, 0.012]); k.rotation.z = HALF; });
+  // 地圖畫布：底圖一次畫好；路線、小橋、小樹、標記、腳印章照進度重畫
+  const MW = 512, MH = 300, base = document.createElement('canvas'); base.width = MW; base.height = MH;
+  { const c = base.getContext('2d');
+    c.fillStyle = '#f3e2b8'; c.fillRect(0, 0, MW, MH);
+    for (let i = 0; i < 240; i++){ c.fillStyle = `rgba(160,120,60,${0.03 + (i % 5) * 0.012})`; c.beginPath(); c.arc((i * 97) % MW, (i * 53) % MH, 2 + (i % 7), 0, TAU); c.fill(); }
+    c.strokeStyle = 'rgba(120,85,40,0.6)'; c.lineWidth = 6; c.strokeRect(10, 10, MW - 20, MH - 20); c.lineWidth = 2; c.strokeRect(20, 20, MW - 40, MH - 40);
+    c.strokeStyle = '#6fb7e0'; c.lineWidth = 12; c.lineCap = 'round'; c.beginPath(); c.moveTo(40, 250); c.bezierCurveTo(150, 205, 200, 270, 280, 225); c.bezierCurveTo(360, 185, 420, 240, 480, 205); c.stroke(); c.strokeStyle = '#b9e0f2'; c.lineWidth = 4; c.stroke();
+    [[90, 95], [140, 78], [400, 100], [440, 84]].forEach(([x, y]) => { c.fillStyle = '#b08b5a'; c.beginPath(); c.moveTo(x - 24, y + 20); c.lineTo(x, y - 18); c.lineTo(x + 24, y + 20); c.fill(); c.fillStyle = '#f3e2b8'; c.beginPath(); c.moveTo(x - 6, y - 8); c.lineTo(x, y - 18); c.lineTo(x + 6, y - 8); c.fill(); });
+    c.save(); c.translate(456, 52); c.fillStyle = '#c0564a'; c.beginPath(); c.moveTo(0, -26); c.lineTo(6, 0); c.lineTo(-6, 0); c.fill(); c.fillStyle = '#7a5530'; c.beginPath(); c.moveTo(0, 26); c.lineTo(6, 0); c.lineTo(-6, 0); c.fill(); c.beginPath(); c.moveTo(-26, 0); c.lineTo(0, 5); c.lineTo(0, -5); c.fill(); c.beginPath(); c.moveTo(26, 0); c.lineTo(0, 5); c.lineTo(0, -5); c.fill(); c.fillStyle = '#5a3a20'; c.font = 'bold 15px sans-serif'; c.textAlign = 'center'; c.fillText('N', 0, -31); c.restore();
+    c.fillStyle = '#5a3a20'; c.font = 'bold 28px "Noto Sans TC", sans-serif'; c.textAlign = 'left'; c.fillText('公園地圖', 34, 54);
+    c.save(); c.translate(70, 245); c.fillStyle = '#2b7a4b'; c.beginPath(); c.moveTo(-18, 13); c.lineTo(0, -16); c.lineTo(18, 13); c.fill(); c.fillStyle = '#f6c445'; c.fillRect(-4, 2, 8, 11); c.restore(); }
+  const mapC = document.createElement('canvas'); mapC.width = MW; mapC.height = MH; const mctx = mapC.getContext('2d');
+  const mapTex = new THREE.CanvasTexture(mapC); mapTex.colorSpace = THREE.SRGBColorSpace;
+  const mapGeo = new THREE.PlaneGeometry(BW, BH); mapGeo.translate(0, -BH / 2, 0);
+  const mapM = new THREE.Mesh(mapGeo, new THREE.MeshStandardMaterial({map: mapTex, roughness: 0.95})); mapM.position.set(0, BH / 2, 0.002); board.add(mapM);
+  const roll = mesh(board, CYL, mat(0xe9d3a2, {roughness: 0.9}), [0, BH / 2, 0.035], [0.035, BW + 0.02, 0.035]); roll.rotation.z = HALF;
+  // 1. 三個角壓小石頭，一角被微風吹起來；桌上的指南針、放大鏡
+  [[-0.5, 0.5], [0.5, 0.5], [0.5, -0.5]].forEach(([u, v], i) => mesh(board, ICO, stoneM, [u * BW * 0.92, v * BH * 0.88, 0.02], [0.035 - i * 0.004, 0.028, 0.02]));
+  const flapG = new THREE.Group(); flapG.position.set(-BW / 2, -BH / 2, 0.004); board.add(flapG);
+  { const sh = new THREE.Shape(); sh.moveTo(0, 0); sh.lineTo(0.12, 0); sh.lineTo(0, 0.1); sh.lineTo(0, 0); flapG.add(new THREE.Mesh(new THREE.ShapeGeometry(sh), new THREE.MeshStandardMaterial({color: 0xeedcae, side: THREE.DoubleSide, roughness: 0.95}))); }
+  { const cp = new THREE.Group(); cp.position.set(BW * 0.38, -BH * 0.36, 0.008); board.add(cp); mesh(cp, CYL, mat(0xc9a050, {metalness: 0.5, roughness: 0.35}), [0, 0, 0], [0.04, 0.012, 0.04]).rotation.x = HALF; mesh(cp, CYL, mat(0xf3ead8), [0, 0, 0.007], [0.032, 0.002, 0.032]).rotation.x = HALF; const nd = mesh(cp, new THREE.BoxGeometry(1, 1, 1), mat(0xd6342c), [0, 0.008, 0.01], [0.006, 0.04, 0.002]); nd.rotation.z = 0.3;
+    const mg = new THREE.Group(); mg.position.set(-BW * 0.38, -BH * 0.1, 0.01); mg.rotation.z = -0.5; board.add(mg); mg.add(new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.007, 8, 24), mat(0x3d4a55, {metalness: 0.4}))); mesh(mg, CYL, mat(0xb9e0f2, {transparent: true, opacity: 0.45}), [0, 0, 0], [0.042, 0.003, 0.042]).rotation.x = HALF; mesh(mg, CYL, woodD, [0, -0.09, 0], [0.01, 0.09, 0.01]); }
+  // 路線（地圖座標 u、v 在 −0.5～0.5）：從營地出發，經過 3 個新公園
+  const RP = [[-0.38, -0.27], [-0.3, -0.05], [-0.14, 0.16], [0.0, 0.05], [0.1, -0.14], [0.24, -0.06], [0.36, 0.2]];
+  const PIN_AT = [2, 4, 6], pathPts = []; { const cr = new THREE.CatmullRomCurve3(RP.map(([u, v]) => V3(u, v, 0)), false, 'centripetal'); for (let i = 0; i <= 240; i++) pathPts.push(cr.getPoint(i / 240)); }
+  const near = (u, v) => { let best = 0, bd = 9; pathPts.forEach((q, i) => { const d = Math.hypot(q.x - u, q.y - v); if (d < bd){ bd = d; best = i; } }); return best / 240; };
+  const pinS = PIN_AT.map(k => near(RP[k][0], RP[k][1]));
+  // 3. 畫過河時畫小橋、經過樹林畫小樹
+  const DOODLES = [{kind: 'bridge', u: -0.33, v: -0.16}, {kind: 'tree', u: -0.05, v: 0.2}, {kind: 'tree', u: 0.02, v: 0.17}, {kind: 'bridge', u: 0.18, v: -0.12}, {kind: 'tree', u: 0.3, v: 0.05}].map(d => ({...d, s: near(d.u, d.v) + 0.01}));
+  const pinCols = [0xe8584a, 0x3d82cc, 0xf6c445];
+  const pins = PIN_AT.map((k, i) => { const p = new THREE.Group(); p.position.set(RP[k][0] * BW, RP[k][1] * BH, 0.01); board.add(p);
+    const stick = mesh(p, CYL, mat(0xdddddd), [0, 0, 0.06], [0.008, 0.12, 0.008]); stick.rotation.x = HALF;
+    mesh(p, SPH, mat(pinCols[i], {roughness: 0.4, emissive: pinCols[i], emissiveIntensity: 0.25}), [0, 0, 0.125], 0.045);
+    const icon = new THREE.Group(); icon.position.set(0, 0.085, 0.125); icon.scale.setScalar(1.6); p.add(icon); const parts = {};
+    if (i === 0){ mesh(icon, CONE, mat(0xe8584a), [-0.01, 0.045, 0], [0.022, 0.025, 0.022]); mesh(icon, CYL, mat(0x3d82cc), [-0.01, 0.015, 0], [0.004, 0.04, 0.004]); const sl = mesh(icon, CYL, mat(0xf6c445), [0.012, 0.012, 0], [0.008, 0.05, 0.008]); sl.rotation.z = 0.8; parts.ball = mesh(icon, SPH, mat(0xe8584a), [0, 0.035, 0.008], 0.007); }
+    if (i === 1){ parts.tree = new THREE.Group(); icon.add(parts.tree); mesh(parts.tree, ICO, mat(0x5cae4f), [0, 0.035, 0], 0.025); mesh(parts.tree, CYL, woodD, [0, 0.01, 0], [0.006, 0.03, 0.006]); }
+    if (i === 2){ const fr = mat(0x3d82cc); [-0.02, 0.02].forEach(x => mesh(icon, CYL, fr, [x, 0.02, 0], [0.004, 0.05, 0.004])); const tb = mesh(icon, CYL, fr, [0, 0.045, 0], [0.004, 0.045, 0.004]); tb.rotation.z = HALF; parts.swing = new THREE.Group(); parts.swing.position.y = 0.045; icon.add(parts.swing); mesh(parts.swing, CYL, mat(0x666666), [0, -0.015, 0], [0.0015, 0.03, 0.0015]); mesh(parts.swing, new THREE.BoxGeometry(1, 1, 1), mat(0xe8584a), [0, -0.03, 0], [0.018, 0.004, 0.01]); }
+    const halo = glowSprite(pinCols[i], 0.18); halo.position.z = 0.1; p.add(halo);
+    p.scale.setScalar(0.001); return {p, halo, icon, parts}; });
+  let lastDraw = '';
+  const STAMP_AT = [-0.25, 0.13];   /* 蓋章的位置（地圖座標）：章、地圖上的印、「啵！」都用這個 */
+  function redrawMap(s, stamped){
+    const key = Math.round(s * 480) + (stamped ? 's' : ''); if (key === lastDraw) return; lastDraw = key;
+    mctx.drawImage(base, 0, 0); const X = u => (u + 0.5) * MW, Y = v => (0.5 - v) * MH;
+    DOODLES.forEach(d => { if (s < d.s) return; mctx.save(); mctx.translate(X(d.u), Y(d.v)); if (d.kind === 'bridge'){ mctx.strokeStyle = '#7a5530'; mctx.lineWidth = 4; mctx.beginPath(); mctx.arc(0, 8, 16, Math.PI * 1.15, Math.PI * 1.85); mctx.stroke(); for (let x = -12; x <= 12; x += 6){ mctx.beginPath(); mctx.moveTo(x, -4); mctx.lineTo(x, 4); mctx.stroke(); } }
+      else { mctx.fillStyle = '#7a5530'; mctx.fillRect(-2, 0, 4, 9); mctx.fillStyle = '#2b7a4b'; mctx.beginPath(); mctx.arc(0, -4, 9, 0, TAU); mctx.fill(); } mctx.restore(); });
+    const n = Math.floor(s * 240); if (n > 0){ mctx.strokeStyle = '#d6342c'; mctx.lineWidth = 7; mctx.lineCap = 'round'; mctx.setLineDash([16, 12]); mctx.beginPath(); for (let i = 0; i <= n; i++){ const q = pathPts[i]; if (i) mctx.lineTo(X(q.x), Y(q.y)); else mctx.moveTo(X(q.x), Y(q.y)); } mctx.stroke(); mctx.setLineDash([]); }
+    PIN_AT.forEach((k, i) => { if (s >= pinS[i] - 0.002){ mctx.fillStyle = '#' + pinCols[i].toString(16).padStart(6, '0'); mctx.beginPath(); mctx.arc(X(RP[k][0]), Y(RP[k][1]), 12, 0, TAU); mctx.fill(); mctx.strokeStyle = '#fff'; mctx.lineWidth = 4; mctx.stroke(); } });
+    if (stamped){ mctx.save(); mctx.translate(X(STAMP_AT[0]), Y(STAMP_AT[1])); mctx.rotate(-0.25); mctx.fillStyle = 'rgba(160,60,40,0.85)'; mctx.beginPath(); mctx.ellipse(0, 6, 14, 11, 0, 0, TAU); mctx.fill(); [[-14, -10], [-5, -16], [5, -16], [14, -10]].forEach(([x, y]) => { mctx.beginPath(); mctx.ellipse(x, y, 5, 6, 0, 0, TAU); mctx.fill(); }); mctx.restore(); }
+    mapTex.needsUpdate = true;
+  }
+  redrawMap(0, false);
+  // 大蠟筆（位置由才藝決定：筆尖貼著地圖；手去握它）
+  const PEN_A = V3(0.5, 0.8, -0.32).normalize(), PEN_GRIP = 0.2;   /* 筆往外側斜（不和前臂同一條線）*/
+  const pen = new THREE.Group(); drawG.add(pen); pen.visible = false;
+  { mesh(pen, CYL, mat(0xe8584a, {roughness: 0.6}), [0, 0.15, 0], [0.02, 0.26, 0.02]); mesh(pen, CYL, mat(0xf3ead8), [0, 0.18, 0], [0.021, 0.06, 0.021]);   /* 筆短一點（握在手心後，上端不會碰到胸口）*/ mesh(pen, CONE, mat(0xd6342c), [0, 0.01, 0], [0.02, 0.03, 0.02]).rotation.x = Math.PI; }
+  COLS.draw.push(segOf(pen, [0, 0.02, 0], [0, 0.28, 0], 0.02, '蠟筆'));
+  // 2. 地圖捲軸（從背包拿出來、放到桌上）、6. 腳印章
+  const rollW = new THREE.Group(); drawG.add(rollW); { const r = mesh(rollW, CYL, mat(0xe9d3a2, {roughness: 0.9}), [0, 0, 0], [0.04, BW + 0.02, 0.04]); r.rotation.z = HALF; mesh(rollW, CYL, mat(0xd6342c), [0, 0, 0], [0.042, 0.03, 0.042]).rotation.z = HALF; }
+  COLS.draw.push(segOf(rollW, [-(BW / 2), 0, 0], [BW / 2, 0, 0], 0.04, '捲軸'));
+  const stamp = new THREE.Group(); drawG.add(stamp); { mesh(stamp, CYL, mat(0x8a5a30), [0, 0.05, 0], [0.025, 0.06, 0.025]); mesh(stamp, SPH, mat(0x8a5a30), [0, 0.09, 0], 0.03); mesh(stamp, CYL, mat(0xa03c28), [0, 0.012, 0], [0.04, 0.024, 0.04]); }
+  COLS.draw.push(segOf(stamp, [0, 0.0, 0], [0, 0.11, 0], 0.03, '印章'));
+  // 7. 地圖上冒出的立體小公園（像立體書）
+  const popUp = new THREE.Group(); drawG.add(popUp); { popUp.position.copy(BC).addScaledVector(BN, 0.01);
+    mesh(popUp, CYL, mat(0x7fc26a), [0, 0.01, 0], [0.16, 0.02, 0.11]); mesh(popUp, CONE, mat(0xe8584a), [-0.07, 0.13, 0], [0.04, 0.04, 0.04]); mesh(popUp, CYL, mat(0x3d82cc), [-0.07, 0.07, 0], [0.008, 0.1, 0.008]);
+    const sl = mesh(popUp, CYL, mat(0xf6c445), [-0.03, 0.06, 0], [0.014, 0.11, 0.006]); sl.rotation.z = 0.8; mesh(popUp, ICO, mat(0x5cae4f), [0.08, 0.11, -0.03], 0.05); mesh(popUp, CYL, woodD, [0.08, 0.04, -0.03], [0.01, 0.08, 0.01]);
+    [-0.12, -0.04, 0.04, 0.12].forEach(x => mesh(popUp, CYL, mat(0xffffff), [x, 0.03, 0.09], [0.004, 0.04, 0.004])); const fr = mesh(popUp, CYL, mat(0xffffff), [0, 0.045, 0.09], [0.003, 0.25, 0.003]); fr.rotation.z = HALF; }
+  // 背包（捲軸從這裡拿）、凳子（蠟筆盒），9. 背景的帳篷和營火
+  const BAG = V3(-0.6, 0, -0.35);
+  { const bag = new THREE.Group(); bag.position.copy(BAG); bag.rotation.y = 0.5; drawG.add(bag); const gm = mat(0x2b7a4b, {roughness: 0.8}); mesh(bag, new THREE.BoxGeometry(1, 1, 1), gm, [0, 0.16, 0], [0.3, 0.32, 0.2]); mesh(bag, new THREE.BoxGeometry(1, 1, 1), mat(0x236a40), [0, 0.12, 0.11], [0.2, 0.12, 0.04]); mesh(bag, new THREE.BoxGeometry(1, 1, 1), mat(0xf6c445), [0, 0.19, 0.135], [0.05, 0.03, 0.01]);
+    const flapB = mesh(bag, new THREE.BoxGeometry(1, 1, 1), gm, [0, 0.33, -0.06], [0.3, 0.02, 0.1]); flapB.rotation.x = -0.6; }
+  { const st = new THREE.Group(); st.position.set(0.85, 0, -0.35); drawG.add(st); mesh(st, CYL, woodT, [0, 0.36, 0], [0.2, 0.04, 0.2]); [0, 2.1, 4.2].forEach(a => mesh(st, CYL, woodD, [Math.cos(a) * 0.13, 0.17, Math.sin(a) * 0.13], [0.018, 0.34, 0.018]));
+    mesh(st, new THREE.BoxGeometry(1, 1, 1), mat(0xf6c445), [-0.05, 0.4, 0], [0.16, 0.04, 0.1]); [0xe8584a, 0x3d82cc, 0x5cae4f, 0xb49bff].forEach((c, i) => mesh(st, CYL, mat(c), [-0.11 + i * 0.04, 0.44, 0], [0.01, 0.06, 0.01])); }
+  { const tent = new THREE.Group(); tent.position.set(-2.3, 0, -2.4); tent.rotation.y = 0.5; drawG.add(tent); const tm = new THREE.MeshStandardMaterial({color: 0x2b7a4b, roughness: 0.8, side: THREE.DoubleSide});
+    const t1 = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.75, 1.0, 3, 1, true), tm); t1.position.y = 0.5; t1.rotation.y = Math.PI / 6; tent.add(t1); mesh(tent, new THREE.BoxGeometry(1, 1, 1), mat(0xf6c445), [0, 0.3, 0.37], [0.24, 0.5, 0.01]); }
+  const fireG = new THREE.Group(); fireG.position.set(-1.3, 0, -1.9); drawG.add(fireG);
+  { for (let i = 0; i < 3; i++){ const l = mesh(fireG, CYL, woodD, [0, 0.05, 0], [0.03, 0.4, 0.03]); l.rotation.set(HALF, i * 1.05, 0.15); } for (let i = 0; i < 8; i++){ const a = i / 8 * TAU; mesh(fireG, ICO, stoneM, [Math.cos(a) * 0.26, 0.04, Math.sin(a) * 0.26], 0.06); } }
+  const flames = [0xffb03a, 0xff7a2a, 0xffe07a].map((c, i) => mesh(fireG, CONE, new THREE.MeshBasicMaterial({color: c, transparent: true, opacity: 0.9}), [0, 0.16, 0], [0.11 - i * 0.03, 0.3 - i * 0.07, 0.11 - i * 0.03]));
+  const fireGlow = glowSprite(0xffa050, 1.4); fireGlow.position.y = 0.25; fireG.add(fireGlow);
+  // 8. 蝴蝶（最後停在桌角）、遠處飛過的小鳥
+  const dBfly = butterfly(drawG, 0xff9fc2); const dBirds = [0, 1, 2].map(() => miniBird(drawG, 0x3a5a8a));
+
+  // =============================== 夜空大滑翔 ===============================
+  const nightG = new THREE.Group(); g.add(nightG);
+  const TWR = V3(-2.6, 0, -1.6), PLAT = 2.0, PTOP = PLAT + 0.035, RUNG_Z = TWR.z + 0.56;   /* 梯子在平台外面（最上面的橫桿不會在平台底下）*/
+  const lm = mat(0x7a5530, {roughness: 0.9});
+  { [[-0.38, -0.38], [0.38, -0.38], [-0.38, 0.38], [0.38, 0.38]].forEach(([x, z]) => mesh(nightG, CYL, woodT, [TWR.x + x, PLAT / 2, TWR.z + z], [0.05, PLAT, 0.05]));
+    [0.7, 1.5].forEach(y => { [-0.38, 0.38].forEach(z => { const b = mesh(nightG, CYL, lm, [TWR.x, y, TWR.z + z], [0.025, 0.8, 0.025]); b.rotation.z = HALF; }); [-0.38, 0.38].forEach(x => { const b = mesh(nightG, CYL, lm, [TWR.x + x, y, TWR.z], [0.025, 0.8, 0.025]); b.rotation.x = HALF; }); });
+    mesh(nightG, new THREE.BoxGeometry(1, 1, 1), woodT, [TWR.x, PLAT, TWR.z], [1.0, 0.07, 1.0]); }
+  COLS.night.push(boxOf(nightG, [TWR.x, PLAT, TWR.z], [0.5, 0.035, 0.5], '平台'));
+  // 1. 欄杆：柱子＋垂下來的繩子（前面留缺口），掛一串小燈泡
+  const POSTS = []; for (let i = 0; i < 12; i++){ const a = i / 12 * TAU + 0.26, x = Math.cos(a) * 0.46, z = Math.sin(a) * 0.46; if (z > 0.3 && Math.abs(x) < 0.3) continue; POSTS.push([TWR.x + x, TWR.z + z]); mesh(nightG, CYL, lm, [TWR.x + x, PLAT + 0.22, TWR.z + z], [0.022, 0.44, 0.022]); }
+  { const ropeM = mat(0xd8b98a, {roughness: 0.9}); for (let i = 0; i < POSTS.length; i++){ const [x0, z0] = POSTS[i], [x1, z1] = POSTS[(i + 1) % POSTS.length]; if (Math.hypot(x1 - x0, z1 - z0) > 0.5) continue; for (let k = 0; k < 4; k++){ const u0 = k / 4, u1 = (k + 1) / 4, sag = s => -0.06 * 4 * s * (1 - s); const A = V3(lerp(x0, x1, u0), PLAT + 0.42 + sag(u0), lerp(z0, z1, u0)), B = V3(lerp(x0, x1, u1), PLAT + 0.42 + sag(u1), lerp(z0, z1, u1)); const m = mesh(nightG, CYL, ropeM, [(A.x + B.x) / 2, (A.y + B.y) / 2, (A.z + B.z) / 2], [0.01, A.distanceTo(B), 0.01]); m.quaternion.setFromUnitVectors(V3(0, 1, 0), B.clone().sub(A).normalize()); } } }
+  mesh(nightG, CYL, lm, [TWR.x + 0.42, PLAT + 0.55, TWR.z + 0.42], [0.022, 1.1, 0.022]);
+  const lan = new THREE.Group(); lan.position.set(TWR.x + 0.42, PLAT + 1.08, TWR.z + 0.42); nightG.add(lan); const lanBody = new THREE.Group(); lanBody.position.y = -0.1; lan.add(lanBody);
+  mesh(lanBody, CYL, mat(0x34424a), [0, 0.07, 0], [0.05, 0.02, 0.05]); mesh(lanBody, SPH, new THREE.MeshBasicMaterial({color: 0xffd27a}), [0, 0, 0], 0.05); lanBody.add(glowSprite(0xffc870, 0.7));
+  const flagPole = V3(TWR.x - 0.42, 0, TWR.z - 0.42); mesh(nightG, CYL, mat(0xdddddd), [flagPole.x, PLAT + 0.5, flagPole.z], [0.012, 1.0, 0.012]); mesh(nightG, new THREE.BoxGeometry(1, 1, 1), mat(0xf6c445), [flagPole.x + 0.12, PLAT + 0.92, flagPole.z], [0.22, 0.13, 0.008]);
+  const bulbs = []; { const A = V3(TWR.x + 0.42, PLAT + 1.05, TWR.z + 0.42), B = V3(flagPole.x, PLAT + 0.98, flagPole.z), cols = [0xffd27a, 0xff9fc2, 0x9fd0ff, 0xb6ff9a];
+    for (let i = 1; i < 10; i++){ const u = i / 10, P = A.clone().lerp(B, u); P.y -= 0.18 * 4 * u * (1 - u); mesh(nightG, SPH, new THREE.MeshBasicMaterial({color: cols[i % 4]}), [P.x, P.y, P.z], 0.025); const gl = glowSprite(cols[i % 4], 0.22); gl.position.copy(P); nightG.add(gl); bulbs.push(gl); } }
+  // 2. 梯子（橫桿、側桿都登記干涉測試；他手腳踩在橫桿上一階一階爬）
+  [-0.16, 0.16].forEach(dx => { mesh(nightG, CYL, lm, [TWR.x + dx, PLAT / 2, RUNG_Z], [0.018, PLAT, 0.018]); COLS.night.push(segOf(nightG, [TWR.x + dx, 0, RUNG_Z], [TWR.x + dx, PLAT, RUNG_Z], 0.018, '梯子側桿')); });
+  for (let y = 0.25; y < PLAT; y += 0.25){ const r = mesh(nightG, CYL, lm, [TWR.x, y, RUNG_Z], [0.016, 0.34, 0.016]); r.rotation.z = HALF; COLS.night.push(segOf(nightG, [TWR.x - 0.17, y, RUNG_Z], [TWR.x + 0.17, y, RUNG_Z], 0.016, '梯子橫桿')); }
+  // 4. 自己做的鞦韆（他飛過時被風吹得晃）、路燈的光（經過時亮一下）
+  const SWG = V3(-0.4, 0, -2.6), swingSeats = [];
+  { const fr = mat(0x3d82cc, {roughness: 0.5}); [-0.75, 0.75].forEach(dx => { [-0.3, 0.3].forEach(dz => { const l = mesh(nightG, CYL, fr, [SWG.x + dx, 0.9, SWG.z + dz * 0.5], [0.035, 1.85, 0.035]); l.rotation.x = dz * 0.55; }); });
+    const top = mesh(nightG, CYL, fr, [SWG.x, 1.8, SWG.z], [0.035, 1.6, 0.035]); top.rotation.z = HALF;
+    [[-0.35, 0xf6c445], [0.35, 0x4aa3df]].forEach(([dx, c]) => { const s = new THREE.Group(); s.position.set(SWG.x + dx, 1.8, SWG.z); nightG.add(s); [-0.12, 0.12].forEach(x => mesh(s, CYL, mat(0x888888), [x, -0.6, 0], [0.008, 1.2, 0.008])); mesh(s, new THREE.BoxGeometry(1, 1, 1), mat(c), [0, -1.2, 0], [0.32, 0.04, 0.16]); swingSeats.push(s); }); }
+  const LAMPS = [V3(3.4, 1.55, -1.2), V3(-1.4, 1.55, -3.8), V3(3.0, 1.55, -4.2)].map(P => { const s = glowSprite(0xffe3a0, 0.01); s.position.copy(P); nightG.add(s); return {P, s}; });
+  // 6. 光帶（連續的光、顏色漸層）＋閃爍星點
+  const RIB = 90, ribGeo = new THREE.BufferGeometry(), ribPos = new Float32Array(RIB * 2 * 3), ribCol = new Float32Array(RIB * 2 * 4), ribIdx = [];
+  for (let i = 0; i < RIB - 1; i++){ const a = 2 * i; ribIdx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+  ribGeo.setIndex(ribIdx); ribGeo.setAttribute('position', new THREE.BufferAttribute(ribPos, 3)); ribGeo.setAttribute('color', new THREE.BufferAttribute(ribCol, 4));
+  const ribbon = new THREE.Mesh(ribGeo, new THREE.MeshBasicMaterial({vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending})); ribbon.frustumCulled = false; nightG.add(ribbon);
+  const NT = 70, trail = []; for (let i = 0; i < NT; i++){ const c = new THREE.Color().setHSL(0.12 + 0.45 * (i / NT), 0.9, 0.7); const m = glowSprite(c, 0.22); nightG.add(m); trail.push(m); }
+  // 5. 螢火蟲：被他帶起來跟著飛一段
+  const flies = []; for (let i = 0; i < 18; i++){ const m = glowSprite(0xfff2a0, 0.14); nightG.add(m); flies.push(m); }
+  // 8. 夜空：大小星星會閃、淡淡的銀河、遠方山的剪影
+  const stars = []; for (let i = 0; i < 90; i++){ const a = i * 2.39996, r = 0.35 + (i * 0.618 % 1) * 0.65; const s = new THREE.Sprite(new THREE.SpriteMaterial({map: glowMap, color: 0xffffff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending}));
+    s.position.set(Math.cos(a) * 26 * r, 6 + Math.abs(Math.sin(a * 1.7)) * 12 * r, -24 + Math.sin(a) * 4); s.scale.setScalar(0.25 + (i % 5) * 0.12); nightG.add(s); stars.push({s, ph: i * 1.3, b: s.scale.x}); }
+  { const mw = makeTex(gg => { const gr = gg.createLinearGradient(0, 0, 0, 128); gr.addColorStop(0, 'rgba(180,190,255,0)'); gr.addColorStop(0.5, 'rgba(200,210,255,0.35)'); gr.addColorStop(1, 'rgba(180,190,255,0)'); gg.fillStyle = gr; gg.fillRect(0, 0, 128, 128); for (let i = 0; i < 160; i++){ gg.fillStyle = `rgba(255,255,255,${0.2 + (i % 4) * 0.15})`; gg.fillRect((i * 53) % 128, 40 + (i * 29) % 48, 1, 1); } });
+    const milky = new THREE.Mesh(new THREE.PlaneGeometry(40, 7), new THREE.MeshBasicMaterial({map: mw, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending})); milky.position.set(-2, 14, -26); milky.rotation.z = -0.35; nightG.add(milky); }
+  [[-12, -19, 5.0], [-6, -20, 6.5], [0, -21, 5.5], [7, -20, 7.0], [13, -19, 5.2]].forEach(([x, z, h]) => mesh(nightG, CONE, new THREE.MeshBasicMaterial({color: 0x1c2a3a}), [x, h / 2 - 0.5, z], [h * 1.2, h, h * 0.5]));
+  // 9. 降落時腳邊發光的草
+  const glowGrass = []; for (let i = 0; i < 26; i++){ const a = i * 2.39996, r = 0.15 + (i % 7) * 0.08; const m = glowSprite(0x9affc8, 0.12); m.position.set(Math.cos(a) * r, 0.05, 0.35 + Math.sin(a) * r * 0.7); nightG.add(m); glowGrass.push({m, ph: i}); }
+  // 10. 新星星＋連成一個小飛鼠星座
+  const newStar = new THREE.Group(); newStar.position.set(1.4, 4.3, -7.5); nightG.add(newStar);
+  const starSp = new THREE.Sprite(new THREE.SpriteMaterial({map: starTex2, transparent: true, depthWrite: false})); newStar.add(starSp); const starGlow = glowSprite(0xfff2b0, 1.6); newStar.add(starGlow);
+  const CONS = [[0, 0], [-0.9, -0.5], [-1.7, -0.2], [0.9, -0.5], [1.7, -0.2], [0, -1.3], [0.35, -2.1]].map(([x, y]) => V3(1.4 + x * 0.9, 4.3 + y * 0.9, -7.5));
+  const consStars = CONS.slice(1).map(P => { const s = new THREE.Sprite(new THREE.SpriteMaterial({map: starTex2, transparent: true, depthWrite: false})); s.position.copy(P); s.scale.setScalar(0.25); nightG.add(s); return s; });
+  const consLines = [[0, 1], [1, 2], [0, 3], [3, 4], [0, 5], [1, 5], [3, 5], [5, 6]].map(([a, b]) => { const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([CONS[a], CONS[b]]), new THREE.LineBasicMaterial({color: 0xbfe0ff, transparent: true, opacity: 0})); nightG.add(l); return l; });
+  const shoot = glowSprite(0xffffff, 0.35); nightG.add(shoot); const shootTail = new THREE.Sprite(new THREE.SpriteMaterial({map: windTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending})); shootTail.scale.set(1.6, 0.18, 1); nightG.add(shootTail);
+
+  // =============================== 插旗開拓 ===============================
+  const flagG = new THREE.Group(); g.add(flagG);
+  const FP = V3(0.05, 0, 0.45), POLE = 1.15;   /* 他站在 x −0.2；插旗點在他前面偏左 */
+  const flag = new THREE.Group(); flagG.add(flag);
+  mesh(flag, CYL, mat(0xf3ead8, {roughness: 0.6}), [0, POLE / 2, 0], [0.018, POLE, 0.018]); mesh(flag, SPH, mat(0xf6c445, {metalness: 0.4, roughness: 0.4}), [0, POLE + 0.02, 0], 0.035);
+  COLS.flag.push(segOf(flag, [0, 0.0, 0], [0, POLE, 0], 0.018, '旗桿'));
+  const cloth = []; { const cm = new THREE.MeshStandardMaterial({color: 0x2b9a5b, side: THREE.DoubleSide, roughness: 0.7, emissive: 0x9aff7a, emissiveIntensity: 0});
+    const emb = makeTex(gg => { gg.fillStyle = '#2b9a5b'; gg.fillRect(0, 0, 128, 128); gg.fillStyle = '#ffffff'; gg.fillRect(58, 70, 12, 30); gg.beginPath(); gg.arc(64, 54, 26, 0, TAU); gg.fill(); gg.beginPath(); gg.arc(46, 66, 16, 0, TAU); gg.arc(82, 66, 16, 0, TAU); gg.fill(); });   /* 綠底白色小樹（新公園）；不用紅底黃星，避免像國旗 */
+    const em = new THREE.MeshStandardMaterial({map: emb, side: THREE.DoubleSide, roughness: 0.7, emissive: 0x9aff7a, emissiveIntensity: 0});
+    let par = new THREE.Group(); par.position.set(0.01, POLE - 0.13, 0); flag.add(par);
+    for (let i = 0; i < 4; i++){ const seg = new THREE.Group(); par.add(seg); const w = i === 1 ? 0.2 : 0.1, h = 0.24 - i * 0.035; const pl = new THREE.Mesh(new THREE.PlaneGeometry(w, h), i === 1 ? em : cm); pl.position.x = w / 2; seg.add(pl); cloth.push(seg); const nx = new THREE.Group(); nx.position.x = w; seg.add(nx); par = nx; }
+    cloth.mats = [cm, em]; }
+  const flagGlow = glowSprite(0xffd27a, 0.01); flagGlow.position.y = POLE + 0.02; flag.add(flagGlow);
+  // 1. 荒地：裂開的乾土、枯枝、枯草（綠色擴散過來時被蓋掉）
+  const crackTex = makeTex(gg => { gg.strokeStyle = 'rgba(90,70,40,0.75)'; gg.lineWidth = 2; for (let i = 0; i < 14; i++){ let x = (i * 47) % 128, y = (i * 31) % 128; gg.beginPath(); gg.moveTo(x, y); for (let k = 0; k < 4; k++){ x += ((i * 7 + k * 13) % 30) - 15; y += ((i * 11 + k * 17) % 30) - 15; gg.lineTo(x, y); } gg.stroke(); } });
+  crackTex.wrapS = crackTex.wrapT = THREE.RepeatWrapping; crackTex.repeat.set(5, 5);
+  { const cr = new THREE.Mesh(new THREE.CircleGeometry(5.5, 64), new THREE.MeshBasicMaterial({map: crackTex, transparent: true, depthWrite: false})); cr.rotation.x = -HALF; cr.position.set(FP.x, 0.004, FP.z); flagG.add(cr); }
+  // 4. 插旗時地面裂開的紋
+  const plantCrack = new THREE.Mesh(new THREE.CircleGeometry(0.45, 24), new THREE.MeshBasicMaterial({map: makeTex(gg => { gg.translate(64, 64); gg.strokeStyle = 'rgba(70,50,25,0.9)'; gg.lineWidth = 4; for (let i = 0; i < 7; i++){ const a = i / 7 * TAU + 0.3; gg.beginPath(); gg.moveTo(0, 0); gg.lineTo(Math.cos(a) * 30, Math.sin(a) * 30); gg.lineTo(Math.cos(a + 0.3) * 58, Math.sin(a + 0.3) * 58); gg.stroke(); } }), transparent: true, depthWrite: false}));
+  plantCrack.rotation.x = -HALF; plantCrack.position.set(FP.x, 0.005, FP.z); flagG.add(plantCrack);
+  const dry = []; { const dm = mat(0xa08a50, {roughness: 1}), dg = new THREE.ConeGeometry(0.015, 0.16, 3); dg.translate(0, 0.08, 0); for (let i = 0; i < 70; i++){ const a = i * 2.39996, r = 0.6 + (i * 0.618 % 1) * 4.4, x = FP.x + Math.cos(a) * r, z = FP.z + Math.sin(a) * r * 0.85; const t = new THREE.Group(); t.position.set(x, 0, z); flagG.add(t); for (let k = 0; k < 3; k++){ const b = new THREE.Mesh(dg, dm); b.rotation.z = (k - 1) * 0.5; t.add(b); } dry.push({t, r: Math.hypot(x - FP.x, z - FP.z)}); }
+    [[-2.2, 1.4, 0.5], [3.0, 1.0, -0.8], [-1.0, -2.6, 1.9], [1.6, -3.4, 0.9]].forEach(([x, z, a]) => { const t = new THREE.Group(); t.position.set(FP.x + x, 0.02, FP.z + z); t.rotation.y = a; flagG.add(t); const b1 = mesh(t, CYL, woodD, [0, 0, 0], [0.015, 0.5, 0.015]); b1.rotation.z = HALF; const b2 = mesh(t, CYL, woodD, [0.1, 0.05, 0], [0.01, 0.2, 0.01]); b2.rotation.z = 0.6; dry.push({t, r: Math.hypot(x, z)}); }); }
+  // 6. 綠色三道波
+  const greenTex = makeTex(gg => { const r = gg.createRadialGradient(64, 64, 0, 64, 64, 64); r.addColorStop(0, 'rgba(120,200,95,1)'); r.addColorStop(0.86, 'rgba(110,190,90,1)'); r.addColorStop(1, 'rgba(110,190,90,0)'); gg.fillStyle = r; gg.fillRect(0, 0, 128, 128); });
+  const greenDisc = new THREE.Mesh(new THREE.CircleGeometry(1, 48), new THREE.MeshStandardMaterial({map: greenTex, transparent: true, roughness: 1, depthWrite: false})); greenDisc.rotation.x = -HALF; greenDisc.position.set(FP.x, 0.006, FP.z); greenDisc.renderOrder = 1; flagG.add(greenDisc);
+  const ringTex = makeTex(gg => { gg.strokeStyle = 'rgba(255,250,200,0.95)'; gg.lineWidth = 6; gg.beginPath(); gg.arc(64, 64, 58, 0, TAU); gg.stroke(); for (let i = 0; i < 24; i++){ const a = i / 24 * TAU; gg.fillStyle = 'rgba(255,255,220,0.9)'; gg.beginPath(); gg.arc(64 + Math.cos(a) * 58, 64 + Math.sin(a) * 58, 3, 0, TAU); gg.fill(); } });
+  const waves = [0, 1, 2].map(i => { const m = new THREE.Mesh(new THREE.CircleGeometry(1, 48), new THREE.MeshBasicMaterial({map: ringTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending})); m.rotation.x = -HALF; m.position.set(FP.x, 0.012 + i * 0.001, FP.z); m.renderOrder = 2; flagG.add(m); return m; });
+  const RMAX = 5.4;   /* 2026-11-29 使用者：公園範圍加大（原 3.3）*/
+  const GN = 1000, grassGeo = new THREE.ConeGeometry(0.02, 0.2, 3); grassGeo.translate(0, 0.1, 0);
+  const grass = new THREE.InstancedMesh(grassGeo, new THREE.MeshStandardMaterial({roughness: 0.9}), GN); flagG.add(grass);
+  const GP = []; { const col = new THREE.Color(), cc = [0x5aa84a, 0x6fbf55, 0x4f9a46, 0x86c96a]; for (let i = 0; i < GN; i++){ const a = i * 2.39996, r = 0.25 + Math.sqrt((i + 0.5) / GN) * (RMAX - 0.35); const x = FP.x + Math.cos(a) * r, z = FP.z + Math.sin(a) * r * 0.85;
+    GP.push({x, z, r: Math.hypot(x - FP.x, z - FP.z), h: 0.7 + (i * 0.37 % 1) * 0.7, yaw: (i * 1.7) % TAU}); grass.setColorAt(i, col.setHex(cc[i % 4])); } }
+  const _gm = new THREE.Matrix4(), _gq = new THREE.Quaternion(), _gs = V3(), _gv = V3(), _ge = new THREE.Euler();
+  const petalM = [0xffffff, 0xf6c445, 0xff8fb0, 0xb49bff, 0xff8a3a].map(c => mat(c)), stemM = mat(0x4f9a46), centerM = mat(0xf6c445);
+  const flowers = []; for (let i = 0; i < 80; i++){ const a = i * 2.39996 + 0.7, r = 0.5 + Math.sqrt((i + 0.5) / 80) * (RMAX - 0.7), x = FP.x + Math.cos(a) * r, z = FP.z + Math.sin(a) * r * 0.85;
+    const f = new THREE.Group(); f.position.set(x, 0, z); flagG.add(f); mesh(f, CYL, stemM, [0, 0.07, 0], [0.008, 0.14, 0.008]); const head = new THREE.Group(); head.position.y = 0.14; f.add(head);
+    for (let k = 0; k < 5; k++){ const a2 = k / 5 * TAU; mesh(head, SPH, petalM[i % 5], [Math.cos(a2) * 0.03, 0, Math.sin(a2) * 0.03], [0.026, 0.01, 0.026]); } mesh(head, SPH, centerM, [0, 0.005, 0], 0.016);
+    flowers.push({f, head, r: Math.hypot(x - FP.x, z - FP.z), ph: i}); }
+  const sap = new THREE.Group(); sap.position.set(-2.7, 0, -2.4); sap.scale.setScalar(1.5); flagG.add(sap); mesh(sap, CYL, woodD, [0, 0.45, 0], [0.06, 0.9, 0.06]); mesh(sap, ICO, mat(0x5cae4f), [0, 1.05, 0], 0.42); mesh(sap, ICO, mat(0x7fc25e), [0.22, 1.25, 0.08], 0.26); mesh(sap, ICO, mat(0x4f9a46), [-0.2, 0.92, -0.05], 0.28);
+  const sap2 = new THREE.Group(); sap2.position.set(4.0, 0, -2.8); sap2.scale.setScalar(1.5); flagG.add(sap2); mesh(sap2, CYL, woodD, [0, 0.35, 0], [0.05, 0.7, 0.05]); mesh(sap2, CONE, mat(0x3f8a3c), [0, 0.95, 0], [0.34, 0.7, 0.34]); mesh(sap2, CONE, mat(0x5aa84a), [0, 1.25, 0], [0.24, 0.5, 0.24]);
+  const sign = new THREE.Group(); sign.position.set(2.6, 0, -0.9); sign.rotation.y = -0.35; sign.scale.setScalar(1.3); flagG.add(sign);
+  { mesh(sign, CYL, woodD, [0, 0.35, 0], [0.025, 0.7, 0.025]); const st = makeTex(gg => { gg.fillStyle = '#f3e2b8'; gg.fillRect(0, 0, 128, 128); gg.strokeStyle = '#7a5530'; gg.lineWidth = 8; gg.strokeRect(4, 30, 120, 68); gg.fillStyle = '#2b7a4b'; gg.font = 'bold 30px "Noto Sans TC", sans-serif'; gg.textAlign = 'center'; gg.fillText('新公園', 64, 76); });
+    st.repeat.set(1, 0.55); st.offset.set(0, 0.22); mesh(sign, new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({map: st, roughness: 0.9}), [0, 0.72, 0], [0.46, 0.25, 0.03]); }
+  const stones = [[0.0, 1.0], [-0.35, 1.45], [-0.6, 1.95], [-0.75, 2.5], [-0.8, 3.05], [-0.7, 3.6], [-0.5, 4.15]].map(([x, z], i) => { const s = mesh(flagG, CYL, mat(0xd9cdb2, {roughness: 0.9}), [FP.x + x, 0.012, FP.z + z], [0.13, 0.02, 0.1]); s.rotation.y = i; return s; });
+  // 7. 冒出小溜滑梯、鞦韆、長椅
+  const toys = [];
+  { const t = new THREE.Group(); t.position.set(FP.x - 3.1, 0, FP.z - 1.6); t.rotation.y = 0.6; t.scale.setScalar(2.0); flagG.add(t); const bl = mat(0x3d82cc); mesh(t, new THREE.BoxGeometry(1, 1, 1), bl, [0, 0.35, 0], [0.3, 0.04, 0.3]); [[-0.13, -0.13], [0.13, -0.13], [-0.13, 0.13], [0.13, 0.13]].forEach(([x, z]) => { mesh(t, CYL, bl, [x, 0.17, z], [0.02, 0.35, 0.02]); mesh(t, CYL, bl, [x, 0.45, z], [0.012, 0.2, 0.012]); }); mesh(t, CONE, mat(0xe8584a), [0, 0.62, 0], [0.25, 0.22, 0.25]);
+    const sl = mesh(t, new THREE.BoxGeometry(1, 1, 1), mat(0xf6c445), [0.36, 0.18, 0], [0.5, 0.025, 0.2]); sl.rotation.z = -0.65; toys.push({o: t}); }
+  { const t = new THREE.Group(); t.position.set(FP.x + 2.0, 0, FP.z - 3.3); t.rotation.y = -0.3; t.scale.setScalar(1.9); flagG.add(t); const fr = mat(0xe8584a); [-0.4, 0.4].forEach(x => { [-0.15, 0.15].forEach(z => { const l = mesh(t, CYL, fr, [x, 0.42, z * 0.5], [0.02, 0.86, 0.02]); l.rotation.x = z * 0.9; }); }); const tb = mesh(t, CYL, fr, [0, 0.84, 0], [0.02, 0.85, 0.02]); tb.rotation.z = HALF;
+    const seat = new THREE.Group(); seat.position.y = 0.84; t.add(seat); [-0.08, 0.08].forEach(x => mesh(seat, CYL, mat(0x888888), [x, -0.3, 0], [0.005, 0.6, 0.005])); mesh(seat, new THREE.BoxGeometry(1, 1, 1), mat(0xf6c445), [0, -0.6, 0], [0.2, 0.025, 0.1]); toys.push({o: t, seat}); }
+  { const t = new THREE.Group(); t.position.set(FP.x - 0.6, 0, FP.z - 4.2); t.scale.setScalar(1.7); flagG.add(t); mesh(t, new THREE.BoxGeometry(1, 1, 1), woodT, [0, 0.24, 0], [0.7, 0.04, 0.2]); mesh(t, new THREE.BoxGeometry(1, 1, 1), woodT, [0, 0.42, -0.09], [0.7, 0.16, 0.03]); [-0.3, 0.3].forEach(x => mesh(t, new THREE.BoxGeometry(1, 1, 1), mat(0x34424a), [x, 0.12, 0], [0.04, 0.24, 0.18])); toys.push({o: t}); }
+  const rOf = o => Math.hypot(o.position.x - FP.x, o.position.z - FP.z); toys.forEach(o => { o.r = rOf(o.o) - 0.3; });   /* 綠圈到哪裡才冒出來（照實際位置算）*/
+  // 8. 小鳥飛來停在樹上、刺蝟從草叢探頭；蝴蝶
+  const fBirds = [0, 1].map(i => miniBird(flagG, [0x3a5a8a, 0xe8994a][i]));
+  const hedge = new THREE.Group(); hedge.position.set(FP.x + 1.9, 0, FP.z + 1.6); hedge.rotation.y = -0.5; flagG.add(hedge);
+  { const hm = mat(0x7a5530, {roughness: 1}); mesh(hedge, SPH, hm, [0, 0.07, 0], [0.11, 0.08, 0.13]); for (let i = 0; i < 16; i++){ const a = i / 16 * Math.PI, b = (i % 4) / 4 * Math.PI - HALF; const s = mesh(hedge, CONE, mat(0x5a3a20), [Math.cos(a) * 0.08, 0.09 + Math.sin(a) * 0.04, Math.sin(b) * 0.09 - 0.02], [0.015, 0.06, 0.015]); s.rotation.set(-0.4 + b * 0.3, 0, Math.cos(a) * 0.8); }
+    mesh(hedge, SPH, mat(0xe9c79a), [0, 0.06, 0.12], [0.05, 0.045, 0.05]); mesh(hedge, SPH, mat(0x2a1a0e), [0, 0.065, 0.17], 0.012); [-1, 1].forEach(s => mesh(hedge, SPH, mat(0x2a1a0e), [s * 0.025, 0.085, 0.14], 0.008)); }
+  const fBflies = [0, 1, 2].map(i => butterfly(flagG, [0xff9fc2, 0xf6c445, 0x9fd0ff][i]));
+  // 5. 火花光環、9. 天色變亮（暖色的大光暈）、10. 相機＋照片
+  const halo = new THREE.Mesh(new THREE.RingGeometry(0.85, 1, 48), new THREE.MeshBasicMaterial({color: 0xfff2b0, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending})); flagG.add(halo);
+  const sunGlow = glowSprite(0xffe6a8, 12); sunGlow.position.set(-4, 5, -14); flagG.add(sunGlow);
+  const riseStar = new THREE.Group(); flagG.add(riseStar); { const sp = new THREE.Sprite(new THREE.SpriteMaterial({map: starTex2, transparent: true, depthWrite: false})); sp.scale.setScalar(0.3); riseStar.add(sp); riseStar.add(glowSprite(0xfff2b0, 0.9)); }
+  const cam = new THREE.Group(); flagG.add(cam);
+  { mesh(cam, new THREE.BoxGeometry(1, 1, 1), mat(0x34424a, {roughness: 0.5}), [0, 0, 0], [0.2, 0.13, 0.07]); mesh(cam, CYL, mat(0x1c2a3a), [0, 0, 0.05], [0.045, 0.05, 0.045]).rotation.x = HALF; mesh(cam, CYL, mat(0x9fd0ff, {roughness: 0.1}), [0, 0, 0.076], [0.035, 0.004, 0.035]).rotation.x = HALF; mesh(cam, new THREE.BoxGeometry(1, 1, 1), mat(0xe8584a), [0.06, 0.075, 0], [0.04, 0.02, 0.03]); mesh(cam, new THREE.BoxGeometry(1, 1, 1), mat(0xffffff), [-0.06, 0.05, 0.036], [0.03, 0.02, 0.005]); }
+  COLS.flag.push(boxOf(cam, [0, 0, 0], [0.1, 0.065, 0.035], '相機'));
+  const camFlash = glowSprite(0xffffff, 0.01); flagG.add(camFlash);
+  const photo = new THREE.Group(); flagG.add(photo);
+  { const pt = makeTex(gg => { gg.fillStyle = '#ffffff'; gg.fillRect(0, 0, 128, 128); gg.fillStyle = '#9fd8f2'; gg.fillRect(10, 10, 108, 60); gg.fillStyle = '#6fbf55'; gg.fillRect(10, 70, 108, 28); gg.fillStyle = '#2b9a5b'; gg.fillRect(60, 30, 3, 40); gg.fillRect(63, 30, 20, 12); gg.fillStyle = '#5cae4f'; gg.beginPath(); gg.arc(30, 58, 12, 0, TAU); gg.arc(98, 62, 10, 0, TAU); gg.fill(); gg.fillStyle = '#f6c445'; gg.beginPath(); gg.arc(100, 24, 8, 0, TAU); gg.fill(); });
+    mesh(photo, new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({map: pt, side: THREE.DoubleSide}), [0, 0, 0], [0.22, 0.22, 1]); }
+  let lightsSaved = null;
+
+  const _a = V3(), _b = V3(), _q = new THREE.Quaternion(), UP = V3(0, 1, 0);
+  return {
+    colliders(){ return (COLS[move] || []).map(f => f()).filter(Boolean); },
+    BC, BR, BN, BV, BW, BH, PEN_A, PEN_GRIP, pathPts, pinS, BAG, TWR, PLAT, PTOP, RUNG_Z, FP, POLE, RMAX, STAMP_AT, pins,
+    boardPt(u, v, out = V3()){ return out.copy(BC).addScaledVector(BR, u * BW).addScaledVector(BV, v * BH).addScaledVector(BN, 0.012); },
+    newStarPos: () => newStar.getWorldPosition(V3()), flagTop: () => flag.localToWorld(V3(0, POLE, 0)), popUpPos: () => popUp.getWorldPosition(V3()).add(V3(0, 0.1, 0)),
+    camPos: () => cam.getWorldPosition(V3()),
+    pinWorld(i){ return pins[i].p.getWorldPosition(V3()); },
+    // 才藝算好的道具位置（pose 裡先設，手再去握）
+    setPen(tip, A = PEN_A){ pen.position.copy(tip); _q.setFromUnitVectors(UP, A); pen.quaternion.copy(_q); pen.updateMatrixWorld(true); },
+    setRoll(P, yaw = 0, tilt = 0){ rollW.position.copy(P); rollW.rotation.set(0, yaw, tilt); rollW.updateMatrixWorld(true); },
+    setStamp(P){ stamp.position.copy(P); stamp.updateMatrixWorld(true); },
+    setFlag(pos, q){ flag.position.copy(pos); flag.quaternion.copy(q); flag.updateMatrixWorld(true); }, flagBase: () => flag.position.clone(), flagQ: () => flag.quaternion.clone(),
+    place(p, dt){
+      drawG.visible = move === 'draw'; nightG.visible = move === 'night'; flagG.visible = move === 'flag';
+      const T = p.T;
+      // 9. 插旗開拓的天色：場景燈光慢慢變亮、偏暖（其他動作還原）
+      if (!lightsSaved){ lightsSaved = []; scene.traverse(o => { if (o.isLight) lightsSaved.push({l: o, i: o.intensity, c: o.color.clone()}); }); }
+      const warm = move === 'flag' ? (p.sunUp || 0) : 0; lightsSaved.forEach(L => { L.l.intensity = L.i * (1 + 0.45 * warm); L.l.color.copy(L.c).lerp(new THREE.Color(0xfff1d0), 0.5 * warm); });
+      if (move === 'draw'){
+        const un = p.unroll ?? 1; mapM.scale.y = Math.max(0.001, un); mapM.visible = un > 0.002; roll.position.y = BH / 2 - BH * un; roll.visible = T >= 1.3 && un < 0.995; roll.rotation.x = un * 9;
+        redrawMap(p.drawS || 0, !!p.stamped);
+        pins.forEach((P, i) => { const a = (p.drawS || 0) - pinS[i], u = clamp01(a * 9), s = u <= 0 ? 0.001 : ease(u) * (1 + 0.35 * Math.sin(Math.PI * u) * (1 - u)); P.p.scale.setScalar(Math.max(0.001, s)); P.halo.material.opacity = (0.5 + 0.5 * Math.sin(T * 5 + i)) * (u > 0 ? 1 : 0) * (0.6 + 0.6 * (p.mapGlow || 0));
+          if (P.parts.ball){ const f = ((T * 0.8) % 1); P.parts.ball.position.set(-0.012 + 0.04 * f, 0.035 - 0.035 * f, 0.008); }   /* 4. 小球滑下溜滑梯 */
+          if (P.parts.tree) P.parts.tree.rotation.z = 0.25 * Math.sin(T * 4);   /* 樹搖一搖 */
+          if (P.parts.swing) P.parts.swing.rotation.x = 0.6 * Math.sin(T * 3.2); });   /* 鞦韆盪 */
+        pen.visible = (p.penK || 0) > 0.01; pen.scale.setScalar(Math.max(0.001, p.penK || 0));
+        rollW.visible = !!p.rollHeld; stamp.visible = (p.stampK || 0) > 0.01; stamp.scale.setScalar(Math.max(0.001, p.stampK || 0));
+        const pu = p.popK || 0; popUp.visible = pu > 0.001; popUp.scale.set(1, Math.max(0.001, pu * (1 + 0.2 * Math.sin(Math.PI * Math.min(1, pu)) * (1 - Math.min(1, pu)))), 1);
+        flapG.rotation.x = -(0.15 + 0.12 * Math.sin(T * 3.1) + 0.06 * Math.sin(T * 7.3));   /* 8. 微風吹起地圖一角 */
+        flames.forEach((f, i) => { f.scale.y = (0.3 - i * 0.07) * (1 + 0.18 * Math.sin(T * 13 + i * 2)); f.rotation.y = T * (1 + i); }); fireGlow.material.opacity = 0.8 + 0.2 * Math.sin(T * 9);
+        const rest = board.localToWorld(V3(BW / 2 - 0.03, -BH / 2 + 0.03, 0.02)), a0 = Math.min(T, 9.0) * 1.3, bp = V3(0.9 + 0.6 * Math.cos(a0), 1.1 + 0.2 * Math.sin(Math.min(T, 9.0) * 2.3), 0.2 + 0.5 * Math.sin(a0));
+        if (T > 9.0) bp.lerp(rest, ease(span(T, 9.0, 9.4))); dBfly.b.position.copy(bp); dBfly.b.rotation.y = T > 9.4 ? 0.4 : T; flap(dBfly, T, T > 9.4);
+        dBirds.forEach((B, i) => { const u = span(T, 3.0 + i * 0.25, 7.0 + i * 0.25); B.b.visible = u > 0 && u < 1; B.b.position.set(lerp(-6, 6, u), 3.0 + i * 0.3 + 0.2 * Math.sin(u * 9), -6 - i); B.b.rotation.y = HALF; const fl = 0.9 * Math.sin(T * 40 + i); B.wl.rotation.z = fl; B.wr.rotation.z = -fl; });
+      }
+      if (move === 'night'){
+        lan.rotation.z = p.lanSwing || 0; bulbs.forEach((b, i) => { b.material.opacity = 0.6 + 0.4 * Math.sin(T * 3 + i * 1.7); });
+        const tNow = Math.min(T, NF.land), t0 = Math.max(NF.f0, tNow - 1.4), on = T > NF.f0 + 0.05 && T < 11.4; ribbon.visible = on;
+        if (on){ const fade = 1 - ease(span(T, NF.land, 11.0)); for (let i = 0; i < RIB; i++){ const u = i / (RIB - 1), tt = lerp(t0, tNow, u); nightPath(tt, _a); const w = 0.09 * u; ribPos.set([_a.x, _a.y + w + 0.1, _a.z], 6 * i); ribPos.set([_a.x, _a.y - w + 0.1, _a.z], 6 * i + 3);
+            const c = new THREE.Color().setHSL(0.12 + 0.45 * u + 0.1 * Math.sin(T * 2), 0.9, 0.6); const al = u * fade; ribCol.set([c.r, c.g, c.b, al, c.r, c.g, c.b, al], 8 * i); }
+          ribGeo.attributes.position.needsUpdate = true; ribGeo.attributes.color.needsUpdate = true; }
+        trail.forEach((m, i) => { const tk = NF.f0 + 0.15 + (i / NT) * (NF.land - NF.f0 - 0.6); const age = T - tk; if (age < 0){ m.visible = false; return; } m.visible = true;
+          nightPath(tk, _b); const rise = ease(span(T, 10.4, 11.3)), u = i / NT; m.position.copy(_b).lerp(newStar.position, rise * (0.4 + 0.6 * u)).add(_a.set(0, 0.1 + 0.05 * Math.sin(T * 3 + i), 0));
+          m.material.opacity = Math.max(0, 1 - age / 4.0) * (1 - ease(span(T, 10.9, 11.4))) * (0.55 + 0.45 * Math.sin(T * 11 + i * 2)); });
+        nightPath(T, _a); const flying = T > NF.f0 && T < NF.land;
+        LAMPS.forEach(L => { const d = flying ? _a.distanceTo(L.P) : 9; const k = clamp01(1.6 - d); L.s.scale.setScalar(0.01 + 1.8 * k); L.s.material.opacity = k; });
+        swingSeats.forEach((s, i) => { const d = Math.hypot(_a.x - SWG.x, _a.z - SWG.z), k = flying ? clamp01(2.0 - d) : 0; s.rotation.x = 0.3 * k * Math.sin(T * 4 + i); });
+        const fk = ease(span(T, 6.0, 6.4)) * (1 - ease(span(T, 8.3, 8.8)));
+        flies.forEach((m, i) => { m.visible = fk > 0.01; if (!m.visible) return; nightPath(Math.max(NF.f0, T - 0.12 - i * 0.05), _b); m.position.copy(_b).add(_a.set(0.25 * Math.sin(T * 5 + i), 0.2 + 0.2 * Math.sin(T * 4 + i * 1.3), 0.25 * Math.cos(T * 4.5 + i))); m.material.opacity = fk * (0.6 + 0.4 * Math.sin(T * 13 + i)); });
+        stars.forEach(S => { S.s.scale.setScalar(S.b * (0.7 + 0.3 * Math.sin(T * 2.5 + S.ph))); });
+        const gk = bell(span(T, NF.land - 0.05, NF.land + 1.6)); glowGrass.forEach(G => { G.m.visible = gk > 0.01; G.m.material.opacity = gk * (0.6 + 0.4 * Math.sin(T * 8 + G.ph)); G.m.position.y = 0.05 + 0.25 * gk * ((G.ph % 5) / 5); });
+        const st = ease(span(T, 10.95, 11.35)); newStar.visible = st > 0.001; starSp.scale.setScalar(0.05 + 0.55 * st * (1 + 0.15 * Math.sin(T * 6))); starSp.material.rotation = T * 0.8; starGlow.material.opacity = st * (0.7 + 0.3 * Math.sin(T * 5));
+        const ck = ease(span(T, 11.3, 11.75)); consStars.forEach((s, i) => { s.visible = ck > 0.01; s.material.opacity = ck * (0.7 + 0.3 * Math.sin(T * 4 + i)); }); consLines.forEach((l, i) => { l.material.opacity = 0.8 * clamp01(ck * consLines.length - i); });
+        const sh = span(T, 6.3, 7.1); shoot.visible = shootTail.visible = sh > 0 && sh < 1; shoot.position.set(lerp(-6, 3, sh), lerp(6.5, 4.8, sh), -12); shootTail.position.copy(shoot.position).add(V3(-0.75, 0.14, 0)); shootTail.material.rotation = -0.19; shoot.material.opacity = shootTail.material.opacity = Math.sin(Math.PI * sh);
+      }
+      if (move === 'flag'){
+        if (!p.flagHeld){ flag.position.set(FP.x, -0.12, FP.z); flag.quaternion.identity(); }
+        const wv = 0.6 + 0.4 * (p.flagWave || 0); cloth.forEach((s, i) => { s.rotation.y = (0.25 + 0.15 * i) * Math.sin(T * 7 - i * 1.1) * wv; });
+        const sp = p.spark || 0; cloth.mats.forEach(m => { m.emissiveIntensity = 0.9 * sp; }); flagGlow.scale.setScalar(0.01 + 1.4 * sp); flagGlow.material.opacity = sp;
+        const hk = span(T, 4.75, 5.6); halo.visible = hk > 0 && hk < 1; halo.position.copy(flag.localToWorld(_a.set(0, POLE, 0))); halo.lookAt(camera.position); halo.scale.setScalar(0.1 + 1.2 * ease(hk)); halo.material.opacity = 1 - hk;
+        const crk = ease(span(T, FG.plant[1] - 0.02, FG.plant[1] + 0.25)); plantCrack.visible = crk > 0.01; plantCrack.scale.setScalar(Math.max(0.01, crk));
+        const R = p.greenR || 0; greenDisc.visible = R > 0.01; greenDisc.scale.set(R, R * 0.85 + 0.0001, 1);
+        waves.forEach((w, i) => { const Ri = R - i * 0.9; w.visible = Ri > 0.05 && Ri < RMAX * 0.98 && R < RMAX * 0.99 + i * 0.9; const s = Math.max(0.05, Ri) + 0.05; w.scale.set(s, s * 0.85, 1); w.material.opacity = (1 - Ri / RMAX) * (i ? 0.6 : 1); });
+        dry.forEach(D => { const u = clamp01((R - D.r) * 3); D.t.visible = u < 1; D.t.scale.setScalar(Math.max(0.001, 1 - u)); });
+        GP.forEach((G, i) => { const u = clamp01((R - G.r) * 2.2), s = u <= 0 ? 0 : ease(u) * (1 + 0.3 * Math.sin(Math.PI * u) * (1 - u)); _ge.set(0.12 * Math.sin(T * 2 + i), G.yaw, 0.1 * Math.sin(T * 1.7 + i)); _gq.setFromEuler(_ge); _gs.set(Math.max(0.001, s), Math.max(0.001, s * G.h), Math.max(0.001, s)); _gm.compose(_gv.set(G.x, 0, G.z), _gq, _gs); grass.setMatrixAt(i, _gm); }); grass.instanceMatrix.needsUpdate = true;
+        flowers.forEach(F => { const u = clamp01((R - F.r) * 1.6), stem = ease(clamp01(u * 1.6)), bloom = ease(clamp01(u * 2 - 0.8)); F.f.scale.setScalar(Math.max(0.001, stem)); F.head.scale.setScalar(Math.max(0.001, bloom * (1 + 0.25 * Math.sin(Math.PI * clamp01(u * 2 - 0.8))))); F.head.rotation.z = 0.15 * Math.sin(T * 2 + F.ph); });
+        const tr = (o, r0, d) => { const b = o.userData.base || (o.userData.base = o.scale.x), u = clamp01((R - r0) / d); o.scale.setScalar(b * Math.max(0.001, ease(u) * (1 + 0.15 * Math.sin(Math.PI * u)))); };   /* 照原本的大小長出來 */
+        tr(sap, rOf(sap) - 0.35, 1.0); tr(sap2, rOf(sap2) - 0.35, 0.9); tr(sign, rOf(sign) - 0.3, 0.5); toys.forEach(Y => { tr(Y.o, Y.r, 0.55); if (Y.seat) Y.seat.rotation.x = 0.4 * Math.sin(T * 2.5); });
+        stones.forEach((s, i) => { const u = clamp01((R - 0.95 - i * 0.45) * 3); s.visible = u > 0; s.scale.set(0.13 * u, 0.02, 0.1 * u); });
+        fBirds.forEach((B, i) => { const u = ease(span(T, 7.2 + i * 0.3, 8.2 + i * 0.3)), home = sap.localToWorld(V3(0.1 - i * 0.3, 1.45 - i * 0.12, 0.1)); B.b.visible = T > 7.2 + i * 0.3; B.b.position.copy(V3(-5, 3.5, -4 + i).lerp(home, u)); B.b.rotation.y = u < 1 ? 0.8 : 0.3 * Math.sin(T * 2 + i); const fl = u < 1 ? 0.9 * Math.sin(T * 40 + i) : 0.12 * Math.sin(T * 3 + i); B.wl.rotation.z = fl; B.wr.rotation.z = -fl; });
+        const hk2 = ease(span(T, 7.6, 8.1)) * (1 - ease(span(T, 9.3, 9.6))) + ease(span(T, 10.0, 10.3)); hedge.position.y = -0.14 + 0.13 * Math.min(1, hk2); hedge.visible = R > 1.0;
+        const bk = ease(span(T, 7.4, 8.2)); fBflies.forEach((B, i) => { B.b.visible = bk > 0.01; const a = T * 0.9 + i * 2.1; B.b.position.set(FP.x + Math.cos(a) * (1.2 + i * 0.5), 0.5 + 0.25 * i + 0.12 * Math.sin(T * 3 + i), FP.z + Math.sin(a) * (0.9 + i * 0.3)); B.b.rotation.y = -a; flap(B, T, false); });
+        sunGlow.material.opacity = 0.6 * warm;
+        const rs = span(T, 9.6, 10.4); riseStar.visible = rs > 0 && T < 11.95; riseStar.position.copy(flag.localToWorld(_a.set(0, POLE, 0))).lerp(V3(FP.x - 0.4, 4.6, -6), ease(rs)); riseStar.scale.setScalar(rs >= 1 ? 1.3 + 0.15 * Math.sin(T * 6) : 0.6 + 0.6 * rs);
+        const ck = p.camK || 0; cam.visible = ck > 0.01; if (cam.visible){ cam.position.copy(rig.localToWorld(_a.set(0, 1.1, 0.42))); cam.quaternion.copy(rig.quaternion); cam.scale.setScalar(ck); }
+        const fl2 = bell(span(T, 10.85, 11.1)); camFlash.visible = fl2 > 0.01; camFlash.position.copy(cam.position).add(fwdOf().multiplyScalar(0.1)); camFlash.scale.setScalar(0.01 + 1.6 * fl2); camFlash.material.opacity = fl2;
+        const ph = span(T, 11.0, 11.6); photo.visible = ph > 0; photo.position.copy(cam.position).add(_b.set(0, 0.12 + 0.35 * ease(ph), 0.05)); photo.quaternion.copy(rig.quaternion); photo.rotateZ(0.15 * Math.sin(T * 3)); photo.scale.setScalar(Math.max(0.001, ease(clamp01(ph * 2))));
+      }
+    },
+  };
+})();
+window.__AP = AP;   /* 干涉測試用 */
+
+// ===================================== 畫公園地圖（12 秒）=====================================
+// 從背包拿出地圖捲軸 → 放到桌上、自己攤開「唰～」→ 歪頭「嗯…」→ 拿出大蠟筆，一路畫路線（經過河畫小橋、經過樹林畫小樹）
+// → 畫到一半停下來想一想 → 3 個標記冒出來（各有小動畫）→ 蓋腳印章「啵！」→ 歡呼 → 地圖上冒出立體小公園 → 指著它「一起去吧！」
+const DR = { z: -0.18, d0: 2.75, pause: [4.85, 5.4], d1: 7.2, sP: 0.45 };
+function drawS(T){ if (T < DR.d0) return 0; if (T < DR.pause[0]) return DR.sP * span(T, DR.d0, DR.pause[0]); if (T < DR.pause[1]) return DR.sP; return DR.sP + (1 - DR.sP) * span(T, DR.pause[1], DR.d1); }
+function poseDraw(p, t, T){
+  life(p, t, 0.4);
+  p.drawS = drawS(T);
+  const q = AP.pathPts[Math.min(240, Math.floor(p.drawS * 240))];
+  const penOn = ease(span(T, 2.4, 2.75)) * (1 - ease(span(T, 7.2, 7.65)));
+  const lift = bell(span(T, DR.pause[0] - 0.05, DR.pause[1] + 0.05));   /* 停筆時筆抬起來 */
+  /* 開場：轉向右邊的背包、彎腰拿捲軸、站起來轉回桌子 */
+  const toBag = ease(span(T, 0.05, 0.35)) * (1 - ease(span(T, 0.95, 1.3)));
+  const bend = bell(span(T, 0.2, 1.0));
+  p.ry = -0.75 * toBag; spineLean(0.45 * bend); squat(0.3 * bend); if (toBag > 0.02 && toBag < 0.98) walkCycle(t * 8, 0.5 * bell(span(T, 0.05, 1.3)), 0);
+  const atTable = ease(span(T, 0.9, 1.3));
+  p.z = DR.z - 0.22 * toBag; p.x = (q.x * AP.BW * 0.7) * penOn + (-0.22) * toBag;   /* 拿背包時往右後方走一步，離開桌子 */
+  if (penOn > 0.05 && T > DR.d0 && T < DR.d1) walkCycle(t * 6, 0.35, 0);
+  spineLean(0.55 * penOn + 0.18 * bell(span(T, 1.15, 1.7)) + 0.12 * ease(span(T, 7.4, 7.6)) * (1 - ease(span(T, 8.05, 8.3))));
+  p.unroll = ease(span(T, 1.4, 1.95));
+  const think = bell(span(T, 2.0, 2.6)) + bell(span(T, DR.pause[0], DR.pause[1]));
+  rot('Head', 'z', 0.18 * think); headTurn(0.15 * think, -0.1 * think);
+  p.penK = ease(span(T, 2.45, 2.65)) * (1 - ease(span(T, 7.3, 7.5)));
+  p.stampK = ease(span(T, 7.45, 7.6)) * (1 - ease(span(T, 8.02, 8.14))); p.stamped = T >= 7.92;
+  const ch = ease(span(T, 8.35, 8.6)) * (1 - ease(span(T, 9.85, 10.15)));   /* 歡呼的手直接從上面放下來指（不從下面掃過桌子）*/
+  if (ch > 0){ p.hop = 0.09 * Math.max(bell(span(T, 8.4, 8.75)), bell(span(T, 8.8, 9.15))); earsBack(0.15 * ch); }
+  p.mapGlow = ch; p.popK = ease(span(T, 9.3, 9.75));
+  p.happy = Math.max(ch, ease(span(T, 9.5, 9.8)));
+  const pt = ease(span(T, 9.85, 10.15)) * (1 - ease(span(T, 10.9, 11.25)));
+  TL.forEach((n, i) => rot(n, 'y', 0.12 * TW[i] * 3 * Math.sin(t * 5 - i * 0.5) * (Math.min(1, think + ch) + 0.3)));
+  /* 道具位置（才藝決定），手再去握 */
+  const tip = AP.boardPt(q.x, q.y).addScaledVector(AP.BN, 0.06 * lift);
+  AP.setPen(tip);
+  const rollFrom = V3(AP.BAG.x, 0.42, AP.BAG.z), rollUp = V3(-0.12, 1.18, 0.38), rollTo = AP.boardPt(0, 0.5).addScaledVector(AP.BN, 0.05);
+  const rollU = ease(span(T, 0.6, 1.35)); p.rollHeld = T > 0.45 && T < 1.4;
+  const rollP = rollU < 0.45 ? rollFrom.clone().lerp(rollUp, ease(rollU / 0.45)) : rollU < 0.7 ? rollUp.clone() : rollUp.clone().lerp(rollTo, ease((rollU - 0.7) / 0.3));
+  const rollTilt = HALF * (1 - ease(span(rollU, 0.45, 0.7)));   /* 拿出來時捲軸直立（不掃到腿），舉到胸前再轉成橫的，放到桌上 */
+  AP.setRoll(rollP, 0, rollTilt);
+  const stampCorner = AP.boardPt(...AP.STAMP_AT), stampTray = AP.boardPt(-0.14, 0.34).add(V3(0, 0.06, 0));   /* 桌子改窄後，角落要在地圖裡、右手搆得到的地方 */   /* 印章從桌子靠他那邊拿起來、蓋在右邊靠他的角 */
+  const sU = ease(span(T, 7.5, 7.82)), press = bell(span(T, 7.82, 8.02)), back = ease(span(T, 8.02, 8.2));
+  const stampP = stampTray.clone().lerp(stampCorner, sU * (1 - back)).add(V3(0, 0.05 * Math.sin(Math.PI * sU) + 0.04 * (1 - press) * sU * (1 - back), 0)); AP.setStamp(stampP);
+  const lookK = Math.max(ease(span(T, 1.25, 1.5)) * (1 - ease(span(T, 1.95, 2.15))), penOn * (1 - lift), ease(span(T, 7.5, 7.7)) * (1 - ease(span(T, 8.1, 8.3))), ease(span(T, 9.3, 9.5)) * (1 - ease(span(T, 9.8, 10.0))));
+  const lookTgt = T < 2.3 ? AP.boardPt(0, 0.5 - p.unroll) : T < 8.5 ? tip.clone().lerp(stampCorner, ease(span(T, 7.2, 7.6))) : AP.popUpPos();   /* 看的目標慢慢移過去（頭不會一格轉 20 度）*/
+  place(p);
+  if (lookK > 0.001){ lookAt(p, lookTgt, lookK, 0.9); rig.updateMatrixWorld(true); }
+  if (!armLen) measureArms();
+  /* 右手：拿捲軸（手在捲軸上方）、蓋印章（手握印章把手）、指立體小公園 */
+  const rollK = ease(span(T, 0.3, 0.6)) * (1 - ease(span(T, 1.3, 1.8)));
+  if (rollK > 0.001){ const RA = V3(Math.cos(rollTilt), Math.sin(rollTilt), 0); holdOn('Right', rollP, RA, rig.localToWorld(V3(0, 1.0, 0)).sub(rollP).addScaledVector(RA, 0).setY(0).normalize(), 0.04, rollK, elbowPole('Right', -0.8, 0.6, 0.1), 0.12); }
+  const stK = ease(span(T, 7.45, 7.8)) * (1 - ease(span(T, 8.1, 8.5)));
+  if (stK > 0.001){ const knob = stampP.clone().add(V3(0, 0.1, 0)), G = palmGrip('Right', knob, V3(0, 1, 0), 0.0, stK, elbowPole('Right', -0.8, 0.6, 0.1), V3(0, -1, 0)); if (G) AP.setStamp(stampP.clone().lerp(G.sub(V3(0, 0.1, 0)), stK)); }   /* 手從上面蓋住章的圓頭（手心朝下），章跟著手心 */
+  /* 左手握蠟筆：筆在手心那邊；筆尖留在地圖上，筆身穿過手心握點 */
+  if (penOn > 0.001){ const PD = AP.PEN_A.clone().lerp(wpos('LeftArm', V3()).sub(tip).normalize(), 0.35).normalize(), SH = wpos('LeftArm', V3()); const w0 = tip.clone().sub(SH), bq = w0.dot(PD), disc = bq * bq - (w0.lengthSq() - 0.52 * 0.52), gs = Math.max(0.08, Math.min(0.22, disc > 0 ? -bq - Math.sqrt(disc) : -bq));   /* 握點沿著筆身移到離肩膀約 0.47（手肘不用折太多）*/
+    const G0 = tip.clone().addScaledVector(PD, gs), G = palmGrip('Left', G0, PD, 0.016, penOn, elbowPole('Left', -0.8, 0.6, 0.0));   /* 筆身往肩膀那邊斜一點（握筆的自然角度，手也搆得到）*/
+    const PA = G0.lerp(G, penOn).sub(tip).normalize(); AP.setPen(tip, PA); }
+  cheerIK(ch);
+  if (pt > 0.001) ikArm('Right', AP.popUpPos().add(V3(-0.1, 0.42, -0.2)), elbowPole('Right', -0.8, 0.6, 0.1), pt);
+  if (hitT(T, 1.55)) p.events.push('shua'); if (hitT(T, 2.2)) p.events.push('hmm'); if (hitT(T, DR.pause[0] + 0.15)) p.events.push('hmm'); if (hitT(T, 2.55)) p.events.push('pen');
+  const sPrev = drawS(T - __dE); AP.pinS.forEach((s0, i) => { if (p.drawS >= s0 && sPrev < s0) p.events.push('pin' + i); });
+  if (hitT(T, 7.92)) p.events.push('boop'); if (hitT(T, 8.45)) p.events.push('done'); if (hitT(T, 9.4)) p.events.push('popup'); if (hitT(T, 10.0)) p.events.push('letsgo');
+}
+function drawCam(T){
+  if (T < 2.35) return { t: [-0.15, 0.95, 0.15], d: 5.0, az: 0.05 };
+  if (T < 8.3) return { t: [0, 0.72, 0.38], d: 2.5, az: 0.04, up: 1.45 };   /* 10. 從上往下看地圖 */
+  return { t: [0, 1.0, 0.25], d: 4.8, az: 0.1 };
+}
+
+// ===================================== 夜空大滑翔（12 秒）=====================================
+// 抬頭「上去那裡！」→ 走到梯子 → 手腳踩橫桿一階一階爬 → 上平台、轉身、看月亮、深吸一口氣 → 晃頭戴護目鏡「出發！」→ 往前上方跳離平台（燈籠晃）
+// → 繞公園一大圈（路燈亮、鞦韆晃、螢火蟲跟飛、飛過月亮前面）→ 降落（發光的草）→ 推回護目鏡 → 光軌飛上天變新星星、連成小飛鼠星座
+const NF = { C: V3(0.5, 0, -1.6), a: 3.0, b: 2.1, f0: 4.6, loop: 8.75, land: 10.0, frac: 0.86, take: 0.16, climb: [1.15, 3.45] };
+const LADZ = () => AP.RUNG_Z + 0.52;   /* 爬梯時身體中心離梯子 0.34（肚子、鼻子不碰橫桿）*/
+function loopPt(u, out){ const th = Math.PI - TAU * NF.frac * u; return out.set(NF.C.x + NF.a * Math.cos(th), 2.35 - 0.55 * Math.sin(th), NF.C.z + NF.b * Math.sin(th)); }
+function nightPath(T, out){
+  const S = V3(AP.TWR.x, AP.PTOP, AP.TWR.z + 0.2);
+  if (T <= NF.f0) return out.copy(S);
+  if (T <= NF.loop){ const u = ease((T - NF.f0) / (NF.loop - NF.f0));
+    if (u < NF.take){ const L = loopPt(NF.take, V3()), M = V3(S.x + 0.1, S.y + 0.45, S.z + 0.7), k = u / NF.take; return out.set((1 - k) ** 2 * S.x + 2 * k * (1 - k) * M.x + k * k * L.x, (1 - k) ** 2 * S.y + 2 * k * (1 - k) * M.y + k * k * L.y, (1 - k) ** 2 * S.z + 2 * k * (1 - k) * M.z + k * k * L.z); }   /* 起飛：先往前上方跳離平台 */
+    return loopPt(u, out); }
+  const A = loopPt(1, V3()), B = V3(0.0, 0, 0.35), u = Math.min(1, (T - NF.loop) / (NF.land - NF.loop)), M = V3((A.x + B.x) / 2 - 0.4, 1.6, (A.z + B.z) / 2 + 0.4);
+  return out.set((1 - u) ** 2 * A.x + 2 * u * (1 - u) * M.x + u * u * B.x, (1 - u) ** 2 * A.y + 2 * u * (1 - u) * M.y + u * u * B.y, (1 - u) ** 2 * A.z + 2 * u * (1 - u) * M.z + u * u * B.z);
+}
+// 爬梯：每隻手／腳輪流「抓住一根橫桿 → 換到上面的橫桿」；身體高度跟著時間連續上升
+function trap(u, a = 0.18){ u = clamp01(u); const v = 1 / (1 - a); return u < a ? v * u * u / (2 * a) : u > 1 - a ? 1 - v * (1 - u) * (1 - u) / (2 * a) : v * (u - a / 2); }   /* 等速爬（頭尾加減速），最快 1.2 公尺／秒 */
+function climbY(T){ return AP.PLAT * trap(span(T, NF.climb[0], NF.climb[1])); }
+function rungPt(r, isHand, s, out){ return r >= 8 ? out.set(AP.TWR.x - s * 0.12, AP.PTOP + 0.09, AP.TWR.z + 0.42) : out.set(AP.TWR.x - s * (isHand ? 0.06 : 0.07), r * 0.25, AP.RUNG_Z); }
+function rungFor(sd, T, isHand){ const P = 0.62, off = (sd === 'Left' ? 0 : P / 2) + (isHand ? 0 : P / 4), t0 = NF.climb[0] - 0.3;
+  const n = Math.floor((T - t0 - off) / P), f = (T - t0 - off) / P - n, tn = t0 + off + n * P, tn1 = tn + P;
+  const R = tt => { const y = climbY(Math.max(NF.climb[0], Math.min(NF.climb[1], tt))) + (isHand ? 1.38 : 0.1); return Math.max(1, Math.min(isHand ? 8 : 7, Math.round(y / 0.25))); };   /* 手的第 10 格＝平台邊緣 */
+  const r0 = R(tn), r1 = R(tn1); if (f < 0.5 || r0 === r1) return {r: r0, r1: r0, k: 0, lift: 0}; const k = ease((f - 0.5) / 0.5); return {r: r0, r1, k, lift: Math.sin(Math.PI * k)}; }
+const _np0 = V3(), _np1 = V3();
+function poseNight(p, t, T){
+  life(p, t, 0.4);
+  const ladX = AP.TWR.x, ladZ = LADZ();
+  let climbK = 0, onPlat = false;
+  if (T < 0.65){ const pt = bell(span(T, 0.05, 0.65)); headTurn(-0.35 * pt, -0.25 * pt); if (pt > 0){ rot('RightArm', 'x', -1.0 * pt); rot('RightArm', 'z', -0.25 * pt); rot('RightForeArm', 'x', -0.4 * pt); } }
+  else if (T < NF.climb[0]){ const u = span(T, 0.65, NF.climb[0]); p.x = lerp(0, ladX, ease(u)); p.z = lerp(0, ladZ, ease(u)); p.ry = lerp(0, -HALF - 0.6, ease(span(T, 0.65, 0.82))) * (1 - ease(span(T, 0.9, NF.climb[0]))) - Math.PI * ease(span(T, 0.9, NF.climb[0])); walkCycle(t * 9, Math.min(1, bell(u) * 3), 0.3); }
+  else if (T < 3.75){   /* 爬梯 → 最後跨上平台 */
+    p.free = true; p.ry = -Math.PI; p.x = ladX; const up = ease(span(T, NF.climb[1] - 0.05, 3.75)); p.z = lerp(ladZ, AP.TWR.z + 0.2, up); p.yAbs = climbY(T) + 0.04 * up;
+    climbK = ease(span(T, NF.climb[0] - 0.1, NF.climb[0] + 0.35)) * (1 - ease(span(T, NF.climb[1] - 0.15, NF.climb[1] + 0.1))); headTurn(0, -0.15 * climbK);   /* 頭微微抬起（鼻子不碰橫桿）*/ onPlat = T > NF.climb[1];
+  } else if (T < NF.f0){   /* 平台上：轉身 → 看月亮、深吸一口氣 → 晃頭戴護目鏡 → 蹲低 */
+    onPlat = true; p.free = true; p.yAbs = AP.PTOP; p.x = ladX; p.z = AP.TWR.z + 0.2; p.ry = lerp(-Math.PI, 0.35, ease(span(T, 3.75, 3.95)));   /* 面向梯子用 −π（走過來時面向約 −1.8，往 −π 轉最近；用 +π 會多轉將近一圈）*/
+    const moon = bell(span(T, 3.85, 4.25)); headTurn(0.35 * moon, -0.35 * moon); const br = bell(span(T, 3.95, 4.25)); rot('Spine02', 'x', -0.1 * br); rot('Spine01', 'x', -0.06 * br); rot('LeftShoulder', 'z', 0.08 * br); rot('RightShoulder', 'z', -0.08 * br);
+    const sh = bell(span(T, 4.12, 4.42)); if (sh > 0) headTurn(0.25 * sh * Math.sin((T - 4.12) * TAU * 3));
+    const c = ease(span(T, 4.38, 4.6)); squat(0.55 * c); spineLean(0.25 * c); spread(0.25 * c);
+  } else if (T < NF.land){   /* 飛 */
+    p.free = true; nightPath(T, _np0); nightPath(T + 0.04, _np1); p.x = _np0.x; p.yAbs = _np0.y; p.z = _np0.z;
+    const dx = _np1.x - _np0.x, dz = _np1.z - _np0.z, ry = Math.atan2(dx, dz);
+    const ry0 = 0.35; let d = ry - ry0; d = Math.atan2(Math.sin(d), Math.cos(d)); p.ry = ry0 + d * ease(span(T, NF.f0, NF.f0 + 0.4));
+    const k = ease(span(T, NF.f0, NF.f0 + 0.35)) * (1 - ease(span(T, NF.land - 0.35, NF.land)));
+    const loopK = ease(span(T, NF.f0 + 0.5, NF.f0 + 1.1)) * (1 - ease(span(T, NF.loop - 0.3, NF.loop + 0.2)));
+    p.pitch = 0.42 * k - 0.25 * bell(span(T, NF.land - 0.45, NF.land)); p.roll = 0.32 * loopK + 0.04 * Math.sin(T * 3) * k;
+    spread(0.62 * k + 0.25 * (1 - ease(span(T, NF.f0, NF.f0 + 0.25)))); squat(0.55 * (1 - ease(span(T, NF.f0, NF.f0 + 0.2))));
+    TL.forEach((n, i) => { rot(n, 'x', -0.1 * k); rot(n, 'y', 0.18 * k * TW[i] * 3 * Math.sin((T - NF.f0) * 3.4)); });
+    earsBack(0.3 * k); p.happy = k * ease(span(T, NF.f0 + 0.6, NF.f0 + 1.0)); tuck(0.3 * ease(span(T, NF.land - 0.3, NF.land)));
+    onPlat = T < NF.f0 + 0.25;
+    for (const x of [5.2, 5.8, 6.4, 7.0, 7.6, 8.2]) if (hitT(T, x)) p.events.push('trail');
+  } else {   /* 落地小跑煞車 → 推回護目鏡 → 抬頭看新星星、指著它 */
+    const u = span(T, NF.land, 10.6); p.x = lerp(0.0, 0.2, 1 - (1 - u) ** 2); p.z = lerp(0.35, 0.55, 1 - (1 - u) ** 2); nightPath(NF.land - 0.05, _np0); nightPath(NF.land, _np1);
+    const ryL = Math.atan2(_np1.x - _np0.x, _np1.z - _np0.z); p.ry = lerp(ryL, 0, ease(span(T, 10.4, 10.9)));
+    walkCycle((T - NF.land) * 13, (1 - ease(u)) * Math.min(1, u * 8), 0.3); tuck(0.3 * (1 - ease(span(T, NF.land, NF.land + 0.15)))); spineLean(-0.12 * bell(span(T, 10.25, 10.7))); p.happy = 1;
+    const up = ease(span(T, 10.85, 11.2)) * (1 - ease(span(T, 11.6, 11.97))); headTurn(0.25 * up, -0.4 * up);
+    const pt = ease(span(T, 11.15, 11.45)) * (1 - ease(span(T, 11.75, 11.98))); if (pt > 0){ rot('LeftArm', 'x', -1.15 * pt); rot('LeftArm', 'z', 0.2 * pt); rot('LeftForeArm', 'x', -0.35 * pt); }
+  }
+  p.gogK = T < 4.2 ? 0 : T < 4.4 ? span(T, 4.2, 4.4) ** 2 : T < 10.5 ? 1 + 0.06 * Math.exp(-(T - 4.4) * 7) * Math.sin((T - 4.4) * 26) : 1 - ease(span(T, 10.5, 10.85));
+  p.lensFlash = bell(span(T, 4.35, 4.65)); p.lanSwing = T > NF.f0 ? 0.35 * Math.exp(-(T - NF.f0) * 2.2) * Math.sin((T - NF.f0) * 9) : 0;
+  const flick = bell(span(T, 10.4, 10.95)); rot('neck', 'x', -0.1 * flick); rot('Head', 'x', -0.18 * flick);
+  if (hitT(T, 0.35)) p.events.push('there3'); if (hitT(T, 4.45)) p.events.push('go'); if (hitT(T, 4.75)) p.events.push('whoosh'); if (hitT(T, NF.land)) p.events.push('glowland'); if (hitT(T, NF.land)) p.events.push('land'); if (hitT(T, 11.3)) p.events.push('shine');
+  place(p);
+  if (onPlat && p.yAbs != null) liftTo(AP.PTOP);
+  const ikK = 0;   /* 手腳精準對橫桿（IK）在快速爬梯時手肘、膝蓋會翻轉 → 改用一般爬梯動作（安全測試 0），手大致搭在橫桿高度 */   /* 前半段手腳對準橫桿（IK）；後半段身體超過手的時候改成一般爬梯動作（不會翻手肘）*/
+  if (climbK > 0.001){ const ph = (T - NF.climb[0]) * 8; climbArms(climbK, ph); climbLegs(climbK * Math.max(ikK, bell(span(T, 2.2, 3.5))), ph); }   /* 先用一般爬梯姿勢把手舉上去，IK 只做小修正（不會因為方向相反而轉一大圈）*/
+  if (ikK > 0.001){   /* 2. 手腳對準橫桿 */
+    if (!armLen) measureArms();
+    for (const sd of sides){ const s = sd === 'Left' ? 1 : -1;
+      const h = rungFor(sd, T, true), H0 = rungPt(h.r, true, s, V3()), H1 = rungPt(h.r1, true, s, V3()), ky = h.r1 >= 8 ? Math.min(1, h.k * 1.7) : h.k, kz = h.r1 >= 8 ? Math.max(0, h.k * 1.7 - 0.7) : h.k;
+      const HP = V3(lerp(H0.x, H1.x, h.k), lerp(H0.y, H1.y, ky) + 0.07 * h.lift, lerp(H0.z, H1.z, Math.min(1, kz))).add(V3(0, 0, 0.22 * Math.sin(Math.PI * Math.min(1, h.k * 1.15))));   /* 換橫桿：手往外、往上繞，從上面搭到下一根 */   /* 上平台：先往上再往內（不切過平台的角）*/   /* 換橫桿時手往外繞（不擦過中間的橫桿）；第 10 格＝平台上面 */
+      const onTop = (h.r1 >= 8 ? h.k : 0) + (h.r >= 8 ? 1 : 0);
+      ikArm(sd, HP.clone().add(V3(0, 0.03, 0.075)), elbowPole(sd, -0.2, 1.0, 0.3), ikK);   /* 手心貼在橫桿靠他這一側（直接 IK，不用反覆修正，動作才連續）*/
+      const f = rungFor(sd, T, false), F0 = rungPt(f.r, false, s, V3()), F1 = rungPt(f.r1, false, s, V3()), FP2 = F0.lerp(F1, f.k).add(V3(0, 0.04, 0.18 + 0.1 * f.lift)); ikLeg(sd, FP2, V3(0, 0.2, -1).normalize(), ikK); }
+  }
+}
+function nightCam(T){
+  if (T < 3.5) return { t: [-1.6, 1.5, -0.7], d: 7.2, az: 0.12 };
+  if (T < NF.f0 + 0.15) return { t: [-2.3, 2.8, -1.2], d: 4.8, az: 0.22 };
+  if (T > 6.55 && T < 7.35){   /* 7. 飛過月亮前面：鏡頭在他前下方、往月亮的方向看 */
+    const P = nightPath(T, V3()), M = V3(4, 9.5, -22), d = P.clone().sub(M).normalize(), C = P.clone().addScaledVector(d, 4.0), hd = Math.hypot(C.x - P.x, C.z - P.z);
+    return { t: [P.x, P.y + 0.3, P.z], d: hd, az: Math.atan2(C.x - P.x, C.z - P.z), up: C.y - P.y - 0.3 - 0.35 - 0.04 * hd };
+  }
+  if (T < NF.land - 0.2) return { t: [0.2, 1.9, -1.4], d: 14.5, az: 0.04, up: 0.8, follow: 0.45 };
+  if (T < 10.8) return { t: [0.2, 1.1, 0.5], d: 6.2, az: 0.05 };
+  return { t: [0.35, 1.9, 0.0], d: 8.6, az: 0.06 };
+}
+
+// ===================================== 插旗開拓（12 秒）=====================================
+// 左手舉著旗（旗桿上綁小包袱）走進荒地 → 蹲下摸摸地面、踏一踏「就是這裡！」→ 兩手握旗插下去（地面裂開、小石頭跳起來）
+// → 旗頂「啪啦！」放出火花和光環 → 綠色三道波擴散，長出草、花、樹、溜滑梯、鞦韆、長椅、告示牌，小鳥、刺蝟、蝴蝶來了，天色變亮
+// → 歡呼「新公園誕生！」→ 星星從旗頂升上天 → 拿出相機拍一張「喀嚓！」→ 揮手
+const FG = { walk: [0.0, 1.35], plant: [3.4, 3.78], spark: 4.7, grow: [5.0, 8.4] };
+// 旗子：走進來時兩手直直握在胸前 → 先立在前面地上 → 空手蹲下摸地、踏一踏 → 兩手拿起來、舉高、用力插下去
+const FLAG_CARRY = [0.15, 0.5, 0.43];   /* 拿旗子的位置（身體座標：左 0.15（旗面不擋臉）、高 0.42、前 0.38）；走到插旗點時，就站在讓這一點落在插旗點上的位置 */
+function flagPlace(T, carryAt){
+  /* 只插一次：一直拿在胸前 → 舉起來 → 直接往下插 */
+  const lift = ease(span(T, 3.0, 3.4)), plantU = ease(span(T, FG.plant[0], FG.plant[1])), c = carryAt.clone(); c.y += 0.15 * lift;
+  return T < FG.plant[0] ? c : c.lerp(V3(AP.FP.x, -0.12, AP.FP.z), plantU);
+}
+function poseFlag(p, t, T){
+  life(p, t, 0.4);
+  if (T < FG.walk[1]){ const u = span(T, FG.walk[0], FG.walk[1]); p.x = lerp(-2.4, -0.2, ease(u)); p.ry = HALF * (1 - ease(span(T, 0.95, 1.35))); walkCycle(t * 8, Math.min(1, bell(u) * 3), 0.0); }
+  else p.x = -0.2;
+  /* 3. 空手蹲下摸摸地面 → 站起來用腳踏一踏 → 點頭 */
+  const stomp = bell(span(T, 2.35, 2.65)); rot('RightUpLeg', 'x', -0.35 * stomp); rot('RightLeg', 'x', 0.45 * stomp);
+  const nod = bell(span(T, 2.7, 2.95)); rot('Head', 'x', 0.12 * nod);
+  const face = ease(span(T, 1.2, 1.5)) * (1 - ease(span(T, 10.0, 10.4))); p.ry = (p.ry || 0) + 0.35 * face;
+  const plantU = ease(span(T, FG.plant[0], FG.plant[1])); squat((0.3 * ease(span(T, 3.3, 3.7)) + 0.25 * plantU) * (1 - ease(span(T, 4.0, 4.4))));   /* 放開手（4.0）之後才站起來 */   /* 插下去時跟著蹲低一點（手搆得到）*/ spineLean(0.12 * bell(span(T, 3.3, 3.95)));
+  const back = ease(span(T, 3.95, 4.45)); p.z = -0.3 * back; p.x += -0.25 * back;
+  /* 放旗、再握、插旗時往旗子靠一小步（手臂只搆得到約 0.6，原本旗桿離肩膀 0.7–0.9）*/
+  const nearK = ease(span(T, 1.3, 1.7)) * (1 - ease(span(T, 3.95, 4.45))); if (nearK > 0){ const ry = p.ry || 0, fx = Math.sin(ry), fz = Math.cos(ry), lx = Math.cos(ry), lz = -Math.sin(ry);
+    p.x = lerp(p.x, AP.FP.x - fx * FLAG_CARRY[2] - lx * FLAG_CARRY[0], nearK); p.z = lerp(p.z, AP.FP.z - fz * FLAG_CARRY[2] - lz * FLAG_CARRY[0], nearK);   /* 站到「胸前的旗子剛好在插旗點上方」的位置 */
+    const st = bell(span(T, 1.3, 1.7)); if (st > 0) walkCycle(t * 8, 0.6 * st, 0); }
+  const watch = ease(span(T, 4.4, 4.7)) * (1 - ease(span(T, 9.4, 9.7)));
+  p.hop = 0.08 * bell(span(T, 5.25, 5.65)); const wow = bell(span(T, 5.2, 5.8)); earsBack(-0.2 * wow);
+  const around = span(T, 5.8, 8.3); const lookAround = (around > 0 && around < 1) ? Math.sin(around * TAU * 1.5) * bell(around) : 0;
+  p.happy = Math.max(ease(span(T, 4.7, 5.0)) * (1 - ease(span(T, 5.15, 5.3))), ease(span(T, 5.4, 5.7)) * (1 - ease(span(T, 10.4, 10.6))), ease(span(T, 11.3, 11.5)));
+  const ch = ease(span(T, 8.5, 8.75)) * (1 - ease(span(T, 9.35, 9.6)));
+  if (ch > 0){ p.hop += 0.1 * Math.max(bell(span(T, 8.55, 8.95)), bell(span(T, 8.95, 9.35))); earsBack(0.15 * ch); }
+  const up = ease(span(T, 9.55, 9.85)) * (1 - ease(span(T, 10.3, 10.5)));
+  p.camK = ease(span(T, 10.35, 10.55)) * (1 - ease(span(T, 11.25, 11.45)));
+  const w = ease(span(T, 11.5, 11.7)) * (1 - ease(span(T, 11.85, 11.98))); if (w > 0) wave('Left', w, t);
+  p.flagWave = watch; p.spark = Math.max(0, bell(span(T, FG.spark - 0.1, FG.spark + 0.9))) + 0.25 * ease(span(T, 4.7, 5.3));
+  p.greenR = AP.RMAX * ease(span(T, FG.grow[0], FG.grow[1])); p.sunUp = ease(span(T, 5.2, 8.6));
+  /* 手握旗子的權重：一直握著，插好（3.78）才放手（只插一次）*/
+  const holdK = ease(span(T, 0.0, 0.8)) * (1 - ease(span(T, 3.78, 4.0)));
+  place(p);
+  if (watch > 0.001 || up > 0.001){ const tgt = up > 0.001 ? AP.flagTop().lerp(V3(AP.FP.x - 0.4, 4.6, -6), ease(span(T, 9.55, 10.4))) : AP.flagTop().add(V3(0, -0.15, 0)); const k = Math.max(watch, up) * (1 - 0.6 * Math.abs(lookAround));
+    lookAt(p, tgt, k, 0.9); if (lookAround) headTurn(0.5 * lookAround, 0.1 * Math.abs(lookAround)); rig.updateMatrixWorld(true); }
+  /* 旗子的位置：走路時在胸前正中間（離身體 0.36），之後在插旗點 */
+  const carryAt = rig.localToWorld(V3(...FLAG_CARRY)), pos = flagPlace(T, carryAt), q = new THREE.Quaternion().setFromAxisAngle(V3(0, 0, 1).applyQuaternion(rig.quaternion), T < 1.35 ? 0.04 * Math.sin(t * 7) : 0);
+  if (T < 4.2){ AP.setFlag(pos, q); p.flagHeld = true;
+    /* 兩手手心握住旗桿（左手上 0.66、右手下 0.48）；旗桿再照兩個手心握點擺：拿著走時穿過兩個握點，立在地上時繞著底部轉向握點 */
+    const slide = 0.25 * ease(span(T, FG.plant[0], FG.plant[1])), A0 = V3(0, 1, 0).applyQuaternion(q), GH = { Left: 0.66 + slide, Right: 0.48 + slide }, G = {};   /* 插下去時手沿著旗桿往上滑一點 */
+    for (const sd of sides) G[sd] = palmGrip(sd, pos.clone().addScaledVector(A0, GH[sd]), A0, 0.018, holdK, elbowPole(sd, -0.8, 0.6, 0.1));
+    if (holdK > 0.001 && G.Left && G.Right){ let A;
+      if (T < FG.plant[0]){ A = G.Left.clone().sub(G.Right).normalize(); if (A.y < 0.5) A = A0.clone(); const tl = A.angleTo(A0); if (tl > 0.15) A = A0.clone().lerp(A, 0.15 / tl).normalize(); pos.lerp(G.Right.clone().addScaledVector(A, -GH.Right), holdK); }   /* 拿著走時也最多斜 9 度（下端不會斜回大腿）*/
+      else { const mid = G.Left.clone().add(G.Right).multiplyScalar(0.5); A = mid.sub(pos).normalize(); const tilt = A.angleTo(A0); if (tilt > 0.15) A = A0.clone().lerp(A, 0.15 / tilt).normalize(); }   /* 立在地上時最多斜 9 度（不會倒向胸口）*/
+      A = A0.clone().lerp(A, holdK).normalize(); q.premultiply(new THREE.Quaternion().setFromUnitVectors(A0, A)); AP.setFlag(pos, q); }
+  } else p.flagHeld = false;
+  cheerIK(ch);
+  /* 10. 相機：飄在兩手前面，兩手扶在相機兩側（不碰到）*/
+  if (p.camK > 0.001){ if (!armLen) measureArms(); for (const sd of sides){ const s = sd === 'Left' ? 1 : -1; ikArm(sd, rig.localToWorld(V3(s * 0.27, 1.05, 0.32)), elbowPole(sd, -0.8, 0.6, 0.1), p.camK); } }
+  if (hitT(T, 2.6)) p.events.push('stompdust'); if (hitT(T, 2.8)) p.events.push('here'); if (hitT(T, FG.plant[1])) p.events.push('plant'); if (hitT(T, FG.spark)) p.events.push('sparks'); if (hitT(T, 5.3)) p.events.push('wow');
+  if (hitT(T, 8.65)) p.events.push('newpark'); if (hitT(T, 10.25)) p.events.push('shine'); if (hitT(T, 10.9)) p.events.push('click');
+}
+function flagCam(T){
+  if (T < 1.45) return { t: [0, 1.0, 0], d: 6.6, az: 0.08, follow: 0.5 };
+  if (T < 4.95) return { t: [0.25, 0.9, 0.15], d: 5.0, az: 0.15 };
+  if (T < 8.55) return { t: [0.3, 0.6, -1.2], d: 13.5, az: 0.08, up: 3.4 };   /* 公園範圍加大，鏡頭拉遠拉高 */
+  if (T < 9.5) return { t: [0.1, 1.0, 0.1], d: 7.0, az: 0.08 };
+  if (T < 10.3) return { t: [0.4, 2.0, -1.2], d: 10.5, az: 0.08 };
+  return { t: [0.3, 1.3, -1.0], d: 11.0, az: 0.08, up: 2.4 };   /* 最後拍照、揮手也維持遠景（使用者：不用再拉近）*/
+}
+Object.assign(CAMF, { draw: drawCam, night: nightCam, flag: flagCam });
+
+// =====================================================================================================
+// 餵食：開心吃 / 最愛點心 / 搖頭不吃（寶寶手短 → 食物自己飄到嘴巴前面，和雷克斯寶寶一樣）
+// =====================================================================================================
+const FK = makeEat(THREE, GLTFLoader, scene, makeTex, spawn, fx);
+window.__eatWrong = window.__eatWrong || 'chili';
+FK.preload(['pinecone', 'compasscookie', window.__eatWrong]); window.__eatPreload = n => FK.preload(n);
+
+/* ---- two-bone arm IK (world space). The bone lengths are measured once at the bind pose. pole = the way the elbow should point.
+   k blends from the pose the page already set (0) to the full IK pose (1). */
+let armLen = null;
+function measureArms(){ armLen = {}; model.updateMatrixWorld(true); for (const sd of ['Left', 'Right']){ const S = wpos(sd + 'Arm', V3()), E = wpos(sd + 'ForeArm', V3()), H = wpos(sd + 'Hand', V3()); armLen[sd] = [S.distanceTo(E), E.distanceTo(H)]; } }
+const _aq = new THREE.Quaternion();
+function aimBone(b, cur, tgt){ _aq.setFromUnitVectors(cur, tgt); b.parent.updateWorldMatrix(true, false); b.parent.getWorldQuaternion(_pq); _l.copy(_pq).invert().multiply(_aq).multiply(_pq); b.quaternion.premultiply(_l).normalize(); b.updateMatrixWorld(true); }
+const _qa0 = new THREE.Quaternion(), _qf0 = new THREE.Quaternion();
+function elbowPole(sd, up = -0.8, out = 0.6, back = 0.2){ const s = sd === 'Left' ? 1 : -1, o = V3(s, 0, 0).applyQuaternion(rig.quaternion), f = V3(0, 0, 1).applyQuaternion(rig.quaternion); return o.multiplyScalar(out).add(V3(0, up, 0)).addScaledVector(f, -back); }
+function ikArm(sd, X, pole, k = 1){
+  if (k <= 0.001 || !armLen) return;
+  const A = bones[sd + 'Arm'], F = bones[sd + 'ForeArm'], Hd = bones[sd + 'Hand'], l = armLen[sd] || [0.29, 0.24];
+  model.updateMatrixWorld(true);
+  const S = A.getWorldPosition(V3()); let d = X.distanceTo(S); const dmax = l[0] + l[1] - 0.012, dmin = Math.max(Math.abs(l[0] - l[1]) + 0.03, 0.36);   /* never fold the elbow past ~110 deg */ d = Math.max(dmin, Math.min(dmax, d));
+  const dir = X.clone().sub(S).normalize(); const a = (l[0] * l[0] - l[1] * l[1] + d * d) / (2 * d), h = Math.sqrt(Math.max(0, l[0] * l[0] - a * a));
+  const perp = pole.clone().sub(dir.clone().multiplyScalar(pole.dot(dir))).normalize();
+  const E = S.clone().addScaledVector(dir, a).addScaledVector(perp, h);
+  _qa0.copy(A.quaternion); _qf0.copy(F.quaternion);
+  const E0 = F.getWorldPosition(V3()); aimBone(A, E0.sub(S).normalize(), E.clone().sub(S).normalize());
+  F.updateWorldMatrix(true, false); const Ec = F.getWorldPosition(V3()), H0 = Hd.getWorldPosition(V3()); aimBone(F, H0.sub(Ec).normalize(), X.clone().sub(Ec).normalize().multiplyScalar(1));
+  if (k < 0.999){ const qa1 = A.quaternion.clone(), qf1 = F.quaternion.clone(); A.quaternion.slerpQuaternions(_qa0, qa1, k); F.quaternion.slerpQuaternions(_qf0, qf1, k); }
+  A.updateMatrixWorld(true);
+}
+
+
+const FH = S.hold.hands
+  ? makeHold(THREE, { EATK: FK, rig, get model(){ return model; }, skin: () => skinned,   /* 少年、成年：兩手捧到嘴前（和石虎少年一樣）*/
+      reach: (sd, tg, w) => { if (!armLen) measureArms(); ikArm(sd, tg, elbowPole(sd, -0.8, 0.5, 0.1), w); }, grip: (sd, out) => out.copy(wpos(sd + 'Hand')),
+      armRe: /(Left|Right)(Shoulder|Arm|ForeArm|Hand)/, S: 1, size: S.hold.size, chestY: S.hold.chestY, mouthY: S.hold.mouthY, follow: 1 })
+  : makeHold(THREE, { EATK: FK, rig, get model(){ return model; }, skin: () => skinned, reach(){}, grip(){}, armRe: /^$/, S: 1,   /* 寶寶手短：食物自己飄到嘴前 */
+      size: S.hold.size, chestY: S.hold.chestY, mouthY: S.hold.mouthY, float: true });
+function feedLean(a){ rot('Spine02', 'x', a * 0.4); rot('Spine01', 'x', a * 0.35); rot('Spine', 'x', a * 0.25); }
+function feedYaw(yaw){ rot('neck', 'y', yaw * 0.4); rot('Head', 'y', yaw * 0.6); }
+function poseEat(p, t, name){
+  p.free = true; p.yAbs = 0;
+  const P = phases(name, t); p.eat = P; if (!FH.m) FH.measure();
+  const br = Math.sin(TAU * t / 3.6); rot('Spine02', 'x', 0.012 * br * 0.4); rot('Spine01', 'x', 0.012 * br * 0.4);
+  tailSway(0.25, t, 1.3);
+  p.lid = Math.max(p.lid || 0, blinkAt(t));
+  if (name === 'refuse'){
+    const sn = ease(P.sniff) * (1 - ease(P.shake));
+    feedLean(0.14 * sn); rot('neck', 'x', 0.1 * sn); rot('Head', 'x', 0.12 * sn);
+    if (P.shake > 0 && P.shake < 1){ const k = Math.sin(Math.PI * P.shake); feedYaw(0.55 * Math.sin(TAU * P.shake * 3) * k); rot('Head', 'z', -0.06 * k); }
+    if (!S.hold.hands){ const push = Math.sin(Math.PI * Math.min(1, P.push * 1.25)); armsFwd(0.35 * push, 0.1 * push); }
+    earsBack(0.3 * ease(span(P.T, 1.3, 1.7)) * (1 - ease(span(P.T, 3.6, 4.1)))); p.sad = P.sad; if (P.sad) p.lid = 0;
+  } else {
+    const nod = P.biting ? P.lunge : 0;
+    feedLean(0.1 * nod + 0.04 * P.hold); rot('neck', 'x', 0.14 * nod); rot('Head', 'x', 0.18 * nod + 0.06 * P.hold);
+    p.happy = P.happy && !P.chew ? 1 : 0; p.lid = P.chew ? 1 : (p.happy ? 0 : p.lid);
+    if (P.yum && !S.hold.hands) wings(0.25 * P.hop, 0.08 * Math.sin(t * 12) * P.hop);
+    p.yAbs = 0.08 * P.hop;
+  }
+  p.ry = (name === 'snack' ? TAU * P.spin : 0); place(p);
+}
+
+// ---------- 皮膚最低點（世界座標 y）----------
+const lowIdx = [], _lv = V3();
+function skinLow(){ model.updateMatrixWorld(true); let mn = Infinity; for (const i of lowIdx){ skinned.getVertexPosition(i, _lv); _lv.applyMatrix4(skinned.matrixWorld); if (_lv.y < mn) mn = _lv.y; } return mn; }
+// ---------- load the model ----------
+let noseObj = null, headRestWQ = new THREE.Quaternion();
+const eyeObjs = [];
+fetchModel(S.model).then(gltf => {
+  model = gltf.scene; model.scale.setScalar(CFG.scale); model.position.z = -S.zOff;   // 身體中心放在原點（模型原本往前偏 0.34），轉圈時不會繞大圈
+  model.traverse(o => {
+    if (o.isBone){ bones[o.name] = o; rest[o.name] = o.quaternion.clone(); restP[o.name] = o.position.clone(); }
+    if (o.isMesh){ skinned = o; o.frustumCulled = false; prepFace(o, {eye:CFG.eye, eyeR:CFG.eyeR, eyeZ:CFG.eyeZ, eyeOut:CFG.eyeOut, eyeFill:CFG.eyeFill, mouth:CFG.mouth, mouthR:CFG.mouthR, mouthZ:CFG.mouthZ, noPink:CFG.noPink}); (Array.isArray(o.material) ? o.material : [o.material]).forEach(patch); }
+  });
+  rig.add(model); rig.updateMatrixWorld(true);
+  { const P = skinned.geometry.attributes.position; for (let i = 0; i < P.count; i++) if (P.getY(i) < 0.09) lowIdx.push(i); }   /* 腳底、尾巴下緣附近的頂點 */
+  bones.Head.getWorldQuaternion(headRestWQ);
+  noseObj = new THREE.Object3D(); bones.Head.add(noseObj); noseObj.position.copy(bones.Head.worldToLocal(model.localToWorld(V3(0, 0.993, 0.8))));
+  [1, -1].forEach(sx => { const o = new THREE.Object3D(); bones.Head.add(o); o.position.copy(bones.Head.worldToLocal(model.localToWorld(V3(sx * CFG.eye[0], CFG.eye[1], 0.66)))); eyeObjs.push(o); });
+  GOG.attach(bones.Head, model); GOG.set(0); if (S.pet) HAND.attach(bones.Head, model);
+  loadingEl.hidden = true; statusEl.hidden = false;
+  setMove(QS.get('move') && LEN[QS.get('move')] ? QS.get('move') : 'idle'); requestAnimationFrame(loop);
+  window.__ready = true;
+}).catch(e => { console.error(e); loadingEl.textContent = '模型載入失敗，請重新整理頁面。'; });
+
+// ---------- effects ----------
+const confTex = [0xe8584a, 0xf6c445, 0x4aa3df, 0x5cae4f].map(c => makeTex(g => { g.fillStyle = '#' + c.toString(16).padStart(6, '0'); g.fillRect(34, 20, 60, 88); }));
+function confetti(x, y, z, n){ for (let i = 0; i < n; i++){ const a = Math.random() * TAU, r = Math.random(); spawn(confTex[i % 4], V3(x, y, z), V3(Math.cos(a) * (0.3 + r * 0.6), 0.8 + Math.random() * 0.6, Math.sin(a) * 0.3), 1.2 + r * 0.4, 0.07, 0, {gravity: -1.6}); } }
+function hearts(pos, n = 3, sz = 0.15){ for (let i = 0; i < n; i++) spawn(heartTex, pos.clone().add(V3((i - (n - 1) / 2) * 0.3, 0.1, 0.1)), V3((i - (n - 1) / 2) * 0.12, 0.45, 0), 1.1, sz); }
+function dustRing(x, y, z, n = 6, r = 0.3){ for (let i = 0; i < n; i++){ const a = i / n * TAU; spawn(dustTex, V3(x + Math.cos(a) * r * 0.5, y, z + Math.sin(a) * r * 0.5), V3(Math.cos(a) * 0.5, 0.3, Math.sin(a) * 0.5), 0.7, 0.16, 0.8); } }
+function stars(pos, n = 5, sz = 0.13, sp = 0.6){ for (let i = 0; i < n; i++){ const a = i / n * TAU; spawn(starTex, pos.clone(), V3(Math.cos(a) * sp, 0.5 + Math.random() * 0.3, Math.sin(a) * sp * 0.5), 0.8, sz); } }
+const W = {there2: wordTex('飛到那邊！', '#3d82cc'), nice: wordTex('讚！', '#e8584a'), found: wordTex('找到了！', '#f5a524'), ding: wordTex('叮！', '#f5a524'), sniff: wordTex('聞聞～', '#4aa3df'), shua: wordTex('唰～', '#4aa3df'), hmm: wordTex('嗯…', '#f5a524'), done: wordTex('完成！', '#e8584a'), letsgo: wordTex('一起去吧！', '#2b7a4b'), there3: wordTex('上去那裡！', '#3d82cc'), shine: wordTex('亮晶晶！', '#f5a524'), here: wordTex('就是這裡！', '#2b7a4b'), crack: wordTex('啪啦！', '#e8584a'), newpark: wordTex('新公園誕生！', '#2b7a4b'), boop: wordTex('啵！', '#e8584a'), click: wordTex('喀嚓！', '#3d82cc'), wow: wordTex('哇！', '#e8584a'), there: wordTex('風往那邊！', '#3d82cc'), look: wordTex('咦？', '#f5a524'), dong: wordTex('咚！', '#e8584a'), ready: wordTex('戴好了！', '#3d82cc'), go: wordTex('出發！', '#2b7a4b'), whoosh: wordTex('咻～', '#4aa3df'), yay: wordTex('耶！', '#f5a524')};
+function events(p){
+  if (reduceMotion) return;
+  for (const e of p.events){
+    const head = wpos('Head', V3()), top = head.clone().add(V3(0, 1.0, 0.25));
+    if (e === 'hello') hearts(head.clone().add(V3(0, 0.95, 0.1)), 3);
+    if (e === 'pet') hearts(head.clone().add(V3((Math.random() - 0.5) * 0.5, 0.95, 0.2)), 1, 0.16);
+    if (e === 'note') emitNote(head.clone().add(V3(0.45, 0.85, 0.1)));
+    if (e === 'look') showWord(W.look, top, 0.75);
+    if (e === 'dong'){ showWord(W.dong, top, 0.85); eyeObjs.forEach(o => stars(o.getWorldPosition(V3()).add(V3(0, 0.05, 0.12)), 3, 0.08, 0.35)); }
+    if (e === 'ready'){ showWord(W.ready, top, 0.85); hearts(head.clone().add(V3(0, 0.9, 0.2)), 2, 0.13); }
+    if (e === 'go'){ showWord(W.go, top, 0.85); stars(head.clone().add(V3(0, 0.8, 0.3)), 6, 0.1, 0.5); }
+    if (e === 'whoosh') showWord(W.whoosh, top, 0.75);
+    if (e === 'yay'){ showWord(W.yay, top, 0.8); confetti(head.x, head.y + 0.6, head.z + 0.2, 16); }
+    if (e === 'nice'){ showWord(W.nice, head.clone().add(V3(0, 0.62, 0.45)), 0.8); stars(head.clone().add(V3(0, 0.5, 0.3)), 5, 0.1, 0.5); }   /* 抱樹特寫時字卡放低一點，才不會跑出畫面 */
+    if (e === 'found') showWord(W.found, top, 0.9);
+    if (e === 'ding'){ showWord(W.ding, TP.parkPos().add(V3(0, 1.3, 0)), 1.1); stars(TP.parkPos(), 7, 0.25, 1.2); }
+    if (e === 'hopgrass') for (let i = 0; i < 9; i++){ const a = i / 9 * TAU; spawn(leafTexes[i % 2], V3(rig.position.x + Math.cos(a) * 0.15, 0.05, rig.position.z + Math.sin(a) * 0.15), V3(Math.cos(a) * 0.5, 0.9 + (i % 3) * 0.25, Math.sin(a) * 0.4), 0.9, 0.06, 0, {gravity: -2.4}); }
+    if (e === 'sniff') showWord(W.sniff, top, 0.75);
+    if (e === 'wow'){ showWord(W.wow, top, 0.8); stars(head.clone().add(V3(0, 0.4, 0.2)), 4, 0.08, 0.4); }
+    if (e === 'whirl') for (let i = 0; i < 10; i++){ const a = i / 10 * TAU, c0 = V3(0.9, 0.15, -0.6); spawn(leafTexes[i % 3], c0.clone(), V3(), 1.0, 0.1, 0, {follow: age => c0.clone().add(V3(Math.cos(a + age * 9) * (0.15 + age * 0.35), age * 0.9, Math.sin(a + age * 9) * (0.15 + age * 0.35)))}); }
+    if (e === 'shua') showWord(W.shua, AP.boardPt(0, 0.55).add(V3(0, 0.25, 0)), 0.75);
+    if (e === 'hmm') showWord(W.hmm, top, 0.75);
+    if (e === 'pen') stars(wpos('LeftHand', V3()), 5, 0.07, 0.35);
+    if (/^pin\d$/.test(e)){ const P = AP.pinWorld(+e[3]); stars(P.add(V3(0, 0.05, 0.05)), 6, 0.09, 0.45); showWord(W.ding, P.clone().add(V3(0, 0.3, 0.1)), 0.55); }
+    if (e === 'done'){ showWord(W.done, top, 0.85); confetti(head.x, head.y + 0.6, head.z + 0.2, 18); }
+    if (e === 'letsgo') showWord(W.letsgo, top, 0.85);
+    if (e === 'there3') showWord(W.there3, top, 0.8);
+    if (e === 'shine'){ showWord(W.shine, top, 0.85); stars(AP.newStarPos ? (move === 'night' ? AP.newStarPos() : V3(AP.FP.x - 0.4, 4.6, -6)) : top, 8, 0.2, 0.9); }
+    if (e === 'here') showWord(W.here, top, 0.85);
+    if (e === 'plant'){ showWord(W.dong, top, 0.8); dustRing(AP.FP.x, 0.04, AP.FP.z, 8, 0.35); for (let i = 0; i < 8; i++){ const a = i / 8 * TAU; spawn(dustTex, V3(AP.FP.x + Math.cos(a) * 0.12, 0.04, AP.FP.z + Math.sin(a) * 0.12), V3(Math.cos(a) * 0.7, 1.2 + (i % 3) * 0.3, Math.sin(a) * 0.7), 0.8, 0.05, 0, {gravity: -4}); } }
+    if (e === 'boop'){ const P = AP.boardPt(...AP.STAMP_AT); showWord(W.boop, P.clone().add(V3(0, 0.25, 0.1)), 0.55); stars(P, 5, 0.06, 0.3); }
+    if (e === 'popup'){ const P = AP.popUpPos(); stars(P, 8, 0.08, 0.5); confetti(P.x, P.y + 0.1, P.z, 10); }
+    if (e === 'glowland') for (let i = 0; i < 12; i++){ const a = i / 12 * TAU; spawn(starTex, rig.position.clone().add(V3(Math.cos(a) * 0.2, 0.05, Math.sin(a) * 0.2)), V3(Math.cos(a) * 0.6, 0.6, Math.sin(a) * 0.6), 0.9, 0.06); }
+    if (e === 'pat'){ const h = wpos('RightHand', V3()); h.y = 0.03; dustRing(h.x, 0.03, h.z, 5, 0.15); }
+    if (e === 'stompdust'){ const f = wpos('RightFoot', V3()); dustRing(f.x, 0.03, f.z, 6, 0.22); }
+    if (e === 'click'){ showWord(W.click, AP.camPos().add(V3(0, 0.35, 0.1)), 0.7); stars(AP.camPos(), 6, 0.08, 0.5); }
+    if (e === 'sparks'){ const tp = AP.flagTop(); showWord(W.crack, tp.clone().add(V3(0, 0.45, 0)), 0.75); for (let i = 0; i < 18; i++){ const a = i / 18 * TAU; spawn(starTex, tp.clone(), V3(Math.cos(a) * 0.7, 1.0 + (i % 4) * 0.25, Math.sin(a) * 0.5), 1.1, 0.08, 0, {gravity: -2.2}); } }
+    if (e === 'newpark'){ showWord(W.newpark, top, 0.95); confetti(head.x, head.y + 0.6, head.z + 0.2, 22); }
+    if (e === 'stumpland') dustRing(rig.position.x, SC.h + 0.03, rig.position.z, 7, 0.32);
+    if (e === 'there') showWord(W.there, top, 0.9);
+    if (e === 'swoosh') for (let i = 0; i < 3; i++) spawn(dustTex, wpos('Hips', V3()).add(V3(-0.3 - i * 0.15, (i - 1) * 0.12, 0)), V3(-0.6, 0, 0), 0.6, 0.08, 1.5);
+    if (e === 'land') dustRing(rig.position.x, 0.05, rig.position.z, 6, 0.4);
+    if (e === 'there2') showWord(W.there2, top, 0.85);
+    if (e === 'leafswirl') for (let i = 0; i < 10; i++){ const a = i / 10 * TAU, c0 = rig.position.clone().add(V3(0, 0.3, 0)); spawn(leafTexes[i % 3], c0.clone(), V3(), 1.6, 0.12, 0, {follow: age => c0.clone().add(V3(Math.cos(a + age * 6) * (0.3 + age * 0.4), age * 0.5 - age * age * 0.25, Math.sin(a + age * 6) * (0.3 + age * 0.4)))}); }
+    if (e === 'trail') for (const sd of ['Left', 'Right']){ const h = wpos(sd + 'Hand', V3()); spawn(windTex, h.clone().add(V3(-0.25, -0.05, 0)), V3(-0.9, -0.05, 0), 0.7, 0.45); }
+    if (e === 'thud'){ stars(head.clone().add(V3(0.1, 0.3, 0.2)), 4, 0.08, 0.4); for (let i = 0; i < 9; i++){ const sx = GL.B + (Math.random() - 0.5) * 1.6, sz = -0.1 + (Math.random() - 0.3) * 1.2, ph = Math.random() * TAU, y0 = 3.6 + Math.random() * 0.8; spawn(leafTexes[i % 3], V3(sx, y0, sz), V3(), 3.2, 0.1, 0, {follow: age => V3(sx + 0.25 * Math.sin(age * 3 + ph), Math.max(0.05, y0 - age * 1.1), sz + 0.15 * Math.cos(age * 2.5 + ph))}); } }
+  }
+}
+
+// ---------- buttons, camera, loop ----------
+const snap = {}; let blendStart = -10;
+function setMove(name){
+  if (!LEN[name]) return;
+  if (FK.wait(name, 'glider', setMove)) return;   // 食物載好才開始
+  if (model){ for (const n in bones) snap[n] = bones[n].quaternion.clone(); snap.rp = rig.position.clone(); snap.rq = rig.quaternion.clone(); blendStart = performance.now() / 1000; }
+  clearFx(); userCam = false;
+  PARKS.show(isEat(name) ? 'idle' : name); FK.show(name, 'glider', S.hold.size);
+  move = name; t0 = performance.now() / 1000; frozen = null; __hold = 0;
+  document.querySelectorAll('.moves button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.move === name)));
+  statusEl.textContent = names[name];
+}
+document.querySelectorAll('.moves button').forEach(b => b.addEventListener('click', () => setMove(b.dataset.move)));
+const COM_L = V3(0, 0.7, 0);
+const _ct = V3(), _cp = V3();
+let zTimer = 0, last = performance.now() / 1000;
+const ONCE = new Set([...S.talents, 'eat', 'snack', 'refuse']);
+function loop(){
+  const now = performance.now() / 1000, rawDt = Math.max(0, now - last), dt = Math.min(rawDt, 0.05); last = now; if (__hold && loopEl.checked) __hold = 0;
+  let t = frozen !== null ? frozen : (reduceMotion ? 0 : now - t0);
+  if (frozen === null && !loopEl.checked && ONCE.has(move) && t >= LEN[move]){ if (!__hold) __hold = now; t = LEN[move] - 0.001; if (now - __hold >= 1 && !EMBED){ setMove('idle'); t = 0; } }
+  __dE = (frozen !== null || __hold) ? 1e-4 : Math.min(0.5, Math.max(0.001, rawDt));   // 字卡用真實經過時間判斷（上限 0.5 秒），慢手機不會漏
+  let p = pose(move, t);
+  if (p.yAbs == null && !p.free){   /* 用皮膚最低點貼地（鋼鐵神龜的做法）：腳轉動、蹲下時腳底不會陷進地面或浮起來 */
+    const lowRel = skinLow() - rig.position.y; gY = -lowRel; rig.position.y = gY + p.hop; rig.updateMatrixWorld(true);
+  }
+  const bw = frozen !== null ? 1 : Math.min(1, (now - blendStart) / 0.35);
+  if (bw < 1){ const e = ease(bw); for (const n in bones){ if (!snap[n]) continue; bones[n].quaternion.slerpQuaternions(snap[n], bones[n].quaternion.clone(), e); }
+    rig.position.lerpVectors(snap.rp, rig.position.clone(), e); rig.quaternion.slerpQuaternions(snap.rq, rig.quaternion.clone(), e); }
+  rig.updateMatrixWorld(true);
+  GOG.set(p.gogK); GOG.fx(p.lensFlash || 0, p.lensRefl || 0);   /* 護目鏡：平常在額頭（0），才藝時翻到眼睛前面（1） */
+  TP.place(p, dt); AP.place(p, dt);
+  if (S.pet) HAND.update(move === 'pet', t);
+  if (p.eat){ FH.arms(p.eat, move); FH.place(p.eat, move, dt, wpos('Head', V3()), reduceMotion); } else FK.food.visible = false;
+  lidU.value = move === 'sleep' ? lidU.value + (1 - lidU.value) * (1 - Math.pow(0.02, dt)) : p.lid;
+  happyU.value = p.happy; sadU.value = p.sad;
+  flatEU.value = Math.max(lidU.value, p.happy, p.sad); flatMU.value = 0;
+  if (move === 'sleep' && !reduceMotion){ zTimer -= dt; if (zTimer <= 0){ zTimer = 1.1; spawn(zTex, wpos('Head', V3()).add(V3(0.35, 0.75, 0.3)), V3(0.14, 0.24, 0), 2.6, 0.15, 1.3); } }
+  if (frozen === null && !__hold) events(p);
+  updateFx(dt); updateWord(dt);
+  const com = rig.localToWorld(COM_L.clone()), hgt = Math.max(0, com.y - 0.7);
+  const s = 1 / (1 + hgt * 0.9); shadow.scale.set(s, s, s); shadow.position.set(com.x, 0.003, com.z); shadow.material.opacity = 1 / (1 + hgt * 0.8);   /* 影子：離地越高越小越淡 */
+  if (!userCam){
+    const c = CAMF[move] ? CAMF[move](p.T) : S.CAM[move]; _ct.set(c.t[0] + (c.follow ? rig.position.x * c.follow : 0), c.t[1], c.t[2]);
+    const k = frozen !== null ? 1 : 1 - Math.pow(0.04, dt); controls.target.lerp(_ct, k);
+    _cp.set(controls.target.x + Math.sin(c.az) * c.d, controls.target.y + 0.35 + c.d * 0.04 + (c.up || 0), controls.target.z + Math.cos(c.az) * c.d); camera.position.lerp(_cp, k);
+  }
+  controls.update(); renderer.render(scene, camera);
+  requestAnimationFrame(loop);
+}
+// ---------- 繪本拍攝用的姿勢（只在 ?story 模式有，不是按鈕）----------
+function poseGlide(p, t, T){   // 繪本第 1 頁：張開飛膜在半空中滑翔
+  p.free = true; p.yAbs = 2.0 + 0.03 * Math.sin(t * 2); p.pitch = 0.42; p.ry = -0.35; p.roll = 0.08;
+  for (const sd of sides){ const s = sd === 'Left' ? 1 : -1; rot(sd + 'Arm', 'z', s * 0.62); rot(sd + 'Arm', 'x', -0.15); rot(sd + 'UpLeg', 'z', -s * 0.35); rot(sd + 'UpLeg', 'x', 0.35); rot(sd + 'Leg', 'x', 0.2); }
+  rot('neck', 'x', -0.25); rot('Head', 'x', -0.2); rot('Head', 'y', 0.25);   /* 抬頭往前看（在找什麼）*/
+  TL.forEach((n, i) => rot(n, 'x', -0.12));   /* 尾巴往後拉直一點 */
+  earsBack(0.25); place(p);
+}
+function poseTilt(p, t, T){   // 繪本第 2 頁：站在地圖旁邊歪頭
+  life(p, 0, 0); rot('neck', 'z', -0.12); rot('Head', 'z', -0.24); headTurn(-0.4, 0.06); p.ry = -0.4;   /* 轉向左邊（畫面左側）的地圖、歪頭 */
+  rot('RightArm', 'z', 0.15); rot('RightArm', 'x', -0.3); rot('RightForeArm', 'x', -0.3);
+  place(p);
+}
+const POSE = { idle: poseIdle, pet: posePet, binky: poseBinky, sleep: poseSleep, goggles: poseGoggles, glide: poseTGlide, scout: poseScout, wind: poseWind, draw: poseDraw, night: poseNight, flag: poseFlag };
+if (STORY){ Object.assign(POSE, { bookglide: poseGlide, booktilt: poseTilt }); Object.assign(LEN, { bookglide: 8, booktilt: 8 }); S.CAM.bookglide = S.CAM.booktilt = S.CAM.idle; }
+/* 成年模型靜止時手幾乎是水平的（少年約往下 40 度）：每個動作先把手往下放 S.armRest 弧度，才不會像 T 字（2026-11-28）*/
+function armRest(){ const a = S.armRest || 0; if (a) for (const sd of sides){ rot(sd + 'Arm', 'z', -(sd === 'Left' ? 1 : -1) * a); rot(sd + 'Arm', 'x', -0.08 * a / 0.4); } }
+function pose(name, t){
+  const T = t % LEN[name];
+  const p = {T, x:0, z:0, ry:0, pitch:0, roll:0, hop:0, yAbs:null, sy:1, lid:0, happy:0, sad:0, gogK:0, events:[], free:false};
+  resetPose(); armRest();
+  if (isEat(name)){ poseEat(p, t, name); return p; }
+  POSE[name](p, t, T);
+  return p;
+}
+window.__m = {THREE, rest, setMove, camera, controls, bones, rig, scene, PARKS, GOG, stage: STAGE, LEN, freeze(x){ frozen = x; }, setT(x){ frozen = null; t0 = performance.now()/1000 - x; },
+  setUser(v){ userCam = v; }, clearFx, HOLD: FH, EATK: FK, get model(){ return model; }, get skinned(){ return skinned; }, get move(){ return move; }, wpos, eyeObjs, noseObj: () => noseObj,
+  minY(){ let mn = Infinity; const v = V3(); skinned.updateMatrixWorld(true); skinned.skeleton.update(); for (let i = 0; i < skinned.geometry.attributes.position.count; i += 3){ skinned.getVertexPosition(i, v); v.applyMatrix4(skinned.matrixWorld); mn = Math.min(mn, v.y); } return mn; }};
+if (STORY){ window.__story = { THREE, scene, PARKS, rig, ground, camera, controls, clearFx, GOG, GLTFLoader, get model(){ return model; } }; window.__sparkee = window.__m; }   /* 繪本道具（繪本3D_道具.js）用 __sparkee 拿鏡頭 */
+
+// 3D動畫生成規範 safety layer (meshysafe.js)
+window.__armClear = 0; /* 和石虎以後的角色一樣：手不強迫外開（飛膜本來就連著身體） */
+const __sh = /nosafe/.test(location.search) ? 0 : setInterval(() => { if (model && bones.Head){ clearInterval(__sh); import('./meshysafe-13e8db18.js').then(m => { const sc = Object.values(bones).map(b => [b, b.scale.clone()]); window.__SAFE = m.installSafety(THREE, () => model, bones, rig, scene, { clock: () => (frozen !== null ? frozen : performance.now() / 1000 - t0) }); sc.forEach(([b, v]) => b.scale.copy(v)); });   /* 骨架外層 Armature 縮 0.01：安全層量靜止姿勢時會改到根骨頭的大小，量完放回來 */ } }, 300);
+</script>
+</body></html>

@@ -1114,6 +1114,89 @@ export function makeParks(THREE, scene, prefix = '') {
       tree(g, -4.6, -5.6, 'round', 1.5); birdFlock(g, r, 2);
     } };
 
+  // ====================== BABY · 探路飛鼠 咻咻（2026-11-28，番外篇「開拓者」：夜裡從一棵樹滑到另一棵樹，幫大家找新公園）======================
+  scenes['baby-glider:idle'] = { name: '咻咻的大樹林', light: 'morning', sky: SKY.morning,
+    ground: { base: '#8cc56e', decals: [{ type: 'path', pts: [[-1.8, 3], [-0.9, -1.2], [0.8, -3.6], [2.0, -9]], w: 0.9, color: '#dcc79c', edge: 'rgba(130,100,60,0.28)' }] },
+    build(g, r) { std(g, r, { ring: ['pine', 'big'], hills: [0x8cc77a, 0x7ab86a, 0x9ed38a] });
+      tree(g, -3.4, -4.4, 'big', 1.8); tree(g, 3.0, -4.2, 'pine', 1.7); tree(g, 4.8, -6.0, 'big', 1.5); bush(g, -3.8, -2.0, 0.8, 0x5cae4f, [0xf6c445]); rock(g, 2.0, -2.4, 0.22, 0x9a8a80); birdFlock(g, r, 3);
+    } };
+  scenes['baby-glider:binky'] = { name: '松果大草坪', light: 'day', sky: SKY.bright,
+    ground: { base: '#88c86c', decals: [{ type: 'ellipse', x: 0.2, z: -3.6, rx: 3.8, rz: 1.4, color: '#e3d0a2', edge: 'rgba(120,90,50,0.25)' }] },
+    build(g, r) { std(g, r, { ring: ['pine', 'round'] });
+      slide(g, -1.8, -4.0, 0.25, 0x3d82cc, 0xf6c445); swings(g, 2.2, -4.0, -0.3, [0xe8584a, 0x3d82cc]); tree(g, -4.2, -4.4, 'pine', 1.6); tree(g, 4.4, -4.8, 'big', 1.5);
+      bunting(g, [-3.2, 2.0, -5.0], [3.4, 2.0, -5.0], [0xe8584a, 0xf6c445, 0x6fb7e0, 0xffffff]);
+    } };
+  scenes['baby-glider:pet'] = { name: '樹洞旁的小角落', light: 'golden', sky: SKY.golden,
+    ground: { base: '#8ac36b', decals: [] },
+    build(g, r) { std(g, r, { ring: ['round', 'pine'], cloudCol: 0xfff0e0 });
+      tree(g, -1.8, -3.0, 'big', 2.0); tree(g, 2.6, -3.8, 'round', 1.6); bench(g, 1.2, -2.6, -0.3); bush(g, -3.6, -2.2, 0.8, 0x5cae4f, [0xffffff, 0xf6c445]);
+    } };
+  scenes['baby-glider:sleep'] = { name: '星空下的樹梢', light: 'night', sky: SKY.night,
+    ground: { base: '#4a7354', specks: ['rgba(160,190,255,0.06)', 'rgba(0,20,0,0.1)'], decals: [] },
+    build(g, r) { std(g, r, { night: true, starN: 380, ring: ['pine', 'big'], ringLeaf: ['night'], hills: [0x2f4b48, 0x283f3e], tuft: 0x3f6a48, moon: [5, 9.5, -22, 1.5] });
+      tree(g, -2.4, -3.2, 'big', 1.9, 'night'); tree(g, 2.6, -3.6, 'pine', 1.8, 'night'); lamp(g, 1.4, -2.6, true); fireflyCloud(g, r, 12, 0xfff2a0, [-4.5, 4.5, 0.3, 2.2, -5.5, -2.2]);
+    } };
+  scenes['baby-glider:goggles'] = { name: '瞭望小山坡', light: 'day', sky: SKY.bright,
+    ground: { base: '#90c96f', decals: [{ type: 'path', pts: [[0.4, 3], [0.2, -2.0], [1.6, -5.0], [3.6, -10]], w: 0.8, color: '#dcc79c', edge: 'rgba(130,100,60,0.28)' }] },
+    build(g, r) { std(g, r, { ring: ['round', 'pine'], hills: [0x8cc77a, 0x7ab86a, 0x9ed38a], cloudN: 7 });
+      signpost(g, -2.2, -2.6, 0.3, [['新公園 →', '#e8584a'], ['探路中', '#3d82cc']]); flag(g, 2.4, -3.0, 0xe8584a, 1.4); tree(g, -4.2, -4.6, 'pine', 1.6); tree(g, 4.2, -5.0, 'big', 1.5); birdFlock(g, r, 3);
+    } };
+
+  // ====================== TEEN · 探路飛鼠 咻咻（2026-11-28）======================
+  scenes['teen-glider:idle'] = { name: '探路小徑', light: 'morning', sky: SKY.morning,
+    ground: { base: '#8cc56e', decals: [{ type: 'path', pts: [[1.8, 3], [0.9, -1.2], [-0.8, -3.6], [-2.0, -9]], w: 0.9, color: '#dcc79c', edge: 'rgba(130,100,60,0.28)' }] },
+    build(g, r) { std(g, r, { ring: ['pine', 'big'], hills: [0x8cc77a, 0x7ab86a, 0x9ed38a] });
+      signpost(g, -2.6, -2.8, 0.3, [['探路中', '#3d82cc'], ['新公園 →', '#e8584a']]); tree(g, 3.2, -4.2, 'pine', 1.7); tree(g, -4.2, -5.0, 'big', 1.6); bush(g, 3.6, -2.2, 0.8, 0x5cae4f, [0xf6c445]); birdFlock(g, r, 3);
+    } };
+  scenes['teen-glider:glide'] = { name: '樹林空地', light: 'day', sky: SKY.bright,
+    ground: { base: '#88c86c', decals: [] },
+    build(g, r) { std(g, r, { ring: ['pine', 'big'], skip: (x, z) => z > -2.2 && x > -3.2 && x < 2.2 });
+      tree(g, -4.4, -3.8, 'pine', 1.6); tree(g, 3.6, -4.2, 'big', 1.6); bush(g, -3.4, -2.6, 0.8, 0x5cae4f, [0xffffff]); bush(g, 2.8, -2.8, 0.7, 0x5cae4f, [0xf6c445]); birdFlock(g, r, 3);
+    } };
+  scenes['teen-glider:scout'] = { name: '瞭望小山坡', light: 'day', sky: SKY.bright,
+    ground: { base: '#90c96f', decals: [] },
+    build(g, r) { std(g, r, { ring: ['round', 'pine'], hills: [0x9ed38a, 0x8cc77a], cloudN: 6, skip: (x, z) => z < 0 && x > 0.5 && x < 5.5 });
+      tree(g, -3.0, -3.0, 'big', 1.6); tree(g, -4.6, -5.2, 'pine', 1.5); flag(g, -2.0, -2.2, 0xe8584a, 1.2); birdFlock(g, r, 2);
+    } };
+  scenes['teen-glider:wind'] = { name: '風吹草原', light: 'day', sky: SKY.bright,
+    ground: { base: '#8fca6e', decals: [] },
+    build(g, r) { std(g, r, { ring: ['round', 'poplar'], cloudN: 8, skip: (x, z) => Math.hypot(x - 0.5, z + 0.5) < 2.2 });
+      tree(g, -3.6, -3.4, 'round', 1.5);   /* 彩旗串改在頁面裡做（會跟著風飄）*/ tree(g, 4.0, -3.8, 'poplar', 1.5); kite(g, -2.6, 4.0, -7, 0xd6342c, 0xffffff, [-2.0, 0, -4.4]);
+    } };
+  scenes['teen-glider:sleep'] = { name: '星空下的樹屋', light: 'night', sky: SKY.night,
+    ground: { base: '#4a7354', specks: ['rgba(160,190,255,0.06)', 'rgba(0,20,0,0.1)'], decals: [] },
+    build(g, r) { std(g, r, { night: true, starN: 380, ring: ['pine', 'big'], ringLeaf: ['night'], hills: [0x2f4b48, 0x283f3e], tuft: 0x3f6a48, moon: [-5, 9.5, -22, 1.5] });
+      tree(g, 2.4, -3.2, 'big', 1.9, 'night'); tent(g, -2.2, -3.2, 0.3, 0x3d82cc, 0xf6c445); lamp(g, -0.9, -2.6, true); fireflyCloud(g, r, 12, 0xfff2a0, [-4.5, 4.5, 0.3, 2.2, -5.5, -2.2]);
+    } };
+
+  // ====================== ADULT · 探路飛鼠 咻咻（2026-11-28）======================
+  scenes['adult-glider:idle'] = { name: '開拓者營地', light: 'morning', sky: SKY.morning,
+    ground: { base: '#8cc56e', decals: [{ type: 'path', pts: [[-1.6, 3], [-0.6, -1.0], [1.2, -3.6], [2.6, -9]], w: 0.9, color: '#dcc79c', edge: 'rgba(130,100,60,0.28)' }] },
+    build(g, r) { std(g, r, { ring: ['pine', 'big'], hills: [0x8cc77a, 0x7ab86a, 0x9ed38a] });
+      tent(g, -2.6, -3.0, 0.4, 0x2b7a4b, 0xf6c445); signpost(g, 2.4, -2.6, -0.3, [['開拓者營地', '#2b7a4b'], ['新公園 →', '#e8584a']]); tree(g, 3.8, -4.6, 'pine', 1.7); tree(g, -4.4, -5.2, 'big', 1.6); bush(g, 3.4, -1.8, 0.7, 0x5cae4f, [0xf6c445]); birdFlock(g, r, 3);
+    } };
+  scenes['adult-glider:draw'] = { name: '畫地圖的小空地', light: 'day', sky: SKY.bright,
+    ground: { base: '#8dc86d', decals: [] },
+    build(g, r) { std(g, r, { ring: ['round', 'pine'], skip: (x, z) => z > -2.4 && x > -2.4 && x < 3.2 });
+      tree(g, -3.4, -3.6, 'big', 1.7); tree(g, 4.2, -4.4, 'pine', 1.6); bench(g, -2.4, -2.8, 0.3); bush(g, 3.6, -2.6, 0.8, 0x5cae4f, [0xffffff, 0xf6c445]); birdFlock(g, r, 2);
+    } };
+  scenes['adult-glider:night'] = { name: '夜裡的大公園', light: 'night', sky: SKY.night,
+    ground: { base: '#4a7354', specks: ['rgba(160,190,255,0.06)', 'rgba(0,20,0,0.1)'], decals: [{ type: 'ellipse', x: 0.6, z: -1.6, rx: 2.4, rz: 1.5, color: '#6b6550', edge: 'rgba(0,0,0,0.2)' }] },
+    build(g, r) { std(g, r, { night: true, starN: 420, ring: ['pine', 'big'], ringLeaf: ['night'], hills: [0x2f4b48, 0x283f3e], tuft: 0x3f6a48, moon: [4, 9.5, -22, 1.6], skip: (x, z) => Math.hypot(x - 0.5, z + 1.2) < 4.2 });
+      slide(g, 1.6, -2.0, -0.5, 0xe8584a, 0x3d82cc);   /* 鞦韆在頁面裡做（他飛過時會晃）*/ springRider(g, 2.7, -0.5, -0.3, 0xf6c445, 'duck');   /* 放在溜滑梯右邊（原本 (0.9,-0.6) 在滑道出口上，兩個重疊）*/ lamp(g, 3.4, -1.2, true); lamp(g, -1.4, -3.8, true); lamp(g, 3.0, -4.2, true);
+      fireflyCloud(g, r, 16, 0xfff2a0, [-4.5, 5, 0.3, 2.2, -5.5, -0.5]);
+    } };
+  scenes['adult-glider:flag'] = { name: '還沒有人來過的空地', light: 'golden', sky: SKY.golden,
+    ground: { base: '#b8b27c', specks: ['rgba(120,100,60,0.12)', 'rgba(80,70,40,0.1)'], decals: [{ type: 'ellipse', x: 0.3, z: 0.0, rx: 3.2, rz: 2.2, color: '#c9b98a', edge: 'rgba(110,90,50,0.25)' }] },
+    build(g, r) { std(g, r, { ring: ['round', 'poplar'], cloudCol: 0xfff0e0, tuft: 0x9a9a52, skip: (x, z) => Math.hypot(x - 0.3, z) < 3.4 });
+      rock(g, -3.0, -1.8, 0.26, 0x9a8a80); rock(g, 3.4, -0.8, 0.2, 0xa9a49a); rock(g, 2.6, -3.2, 0.3, 0x9a8a80); tree(g, -4.4, -4.2, 'round', 1.5); tree(g, 4.6, -4.6, 'poplar', 1.5); birdFlock(g, r, 2);
+    } };
+  scenes['adult-glider:sleep'] = { name: '營地的星空', light: 'night', sky: SKY.night,
+    ground: { base: '#4a7354', specks: ['rgba(160,190,255,0.06)', 'rgba(0,20,0,0.1)'], decals: [] },
+    build(g, r) { std(g, r, { night: true, starN: 380, ring: ['pine', 'big'], ringLeaf: ['night'], hills: [0x2f4b48, 0x283f3e], tuft: 0x3f6a48, moon: [-5, 9.5, -22, 1.5] });
+      tent(g, -2.4, -3.0, 0.4, 0x2b7a4b, 0xf6c445); lamp(g, -0.9, -2.6, true); tree(g, 2.6, -3.4, 'big', 1.9, 'night'); fireflyCloud(g, r, 12, 0xfff2a0, [-4.5, 4.5, 0.3, 2.2, -5.5, -2.2]);
+    } };
+
   // ====================== TEEN · 兔子 ======================
   scenes['teen-rabbit:idle'] = { name: '遊樂場入口拱門', light: 'day', sky: SKY.bright,
     ground: { base: '#87c76c', decals: [{ type: 'path', pts: [[0, 3], [0, -8]], w: 1.8, color: '#e6d6b4', edge: 'rgba(150,120,80,0.35)' }] },
